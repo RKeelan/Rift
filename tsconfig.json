@@ -15,7 +15,8 @@
   "references": [
     { "path": "shared" },
     { "path": "server" },
-    { "path": "client" }
+    { "path": "client" },
+    { "path": "cli" }
   ],
   "files": []
 }
