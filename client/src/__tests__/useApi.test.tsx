@@ -61,7 +61,7 @@ describe("useApi", () => {
 					headers: { "Content-Type": "application/json" },
 				}),
 			),
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		renderApiConsumer();
 		await act(async () => {
@@ -86,7 +86,7 @@ describe("useApi", () => {
 					},
 				),
 			),
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		renderApiConsumer();
 		await act(async () => {
@@ -107,7 +107,7 @@ describe("useApi", () => {
 					status: 500,
 				}),
 			),
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		renderApiConsumer();
 		await act(async () => {
@@ -124,7 +124,7 @@ describe("useApi", () => {
 	test("returns null and shows network error on fetch failure", async () => {
 		globalThis.fetch = mock(() =>
 			Promise.reject(new Error("Failed to fetch")),
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		renderApiConsumer();
 		await act(async () => {
@@ -148,7 +148,7 @@ describe("useApi", () => {
 					{ status: 500, headers: { "Content-Type": "application/json" } },
 				),
 			),
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		renderApiConsumer("/api/test", true);
 		await act(async () => {

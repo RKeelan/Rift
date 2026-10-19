@@ -27,7 +27,7 @@ function mockRepos(repos: { name: string; path: string }[]) {
 				headers: { "Content-Type": "application/json" },
 			}),
 		),
-	) as typeof fetch;
+	) as unknown as typeof fetch;
 }
 
 function LocationProbe() {
@@ -49,7 +49,9 @@ function renderDashboard() {
 
 describe("DashboardPage", () => {
 	test("renders loading state initially", () => {
-		globalThis.fetch = mock(() => new Promise(() => {})) as typeof fetch;
+		globalThis.fetch = mock(
+			() => new Promise(() => {}),
+		) as unknown as typeof fetch;
 
 		renderDashboard();
 

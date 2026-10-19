@@ -111,7 +111,7 @@ function renderFilesPage(
 					: listing,
 			);
 		},
-	) as typeof fetch;
+	) as unknown as typeof fetch;
 	// Selected before the page first renders, as the app selects it before
 	// opening the page, so each request is made once, for the right repo.
 	globalThis.localStorage.setItem("rift:selected-repo", "test-repo");
@@ -269,7 +269,7 @@ function mockFetchForChanges(
 		}
 
 		return Promise.resolve(new Response("Not found", { status: 404 }));
-	}) as typeof fetch;
+	}) as unknown as typeof fetch;
 }
 
 // The action bar of the editor on screen.
@@ -340,7 +340,9 @@ async function findEditableEditor(container: HTMLElement) {
 
 describe("FilesPage", () => {
 	test("renders loading state initially", () => {
-		globalThis.fetch = mock(() => new Promise(() => {})) as typeof fetch;
+		globalThis.fetch = mock(
+			() => new Promise(() => {}),
+		) as unknown as typeof fetch;
 
 		const { container } = renderFilesPage();
 		const loading = container.querySelector(".changes-message");
@@ -889,7 +891,7 @@ describe("FilesPage", () => {
 			}
 
 			return Promise.resolve(new Response("Not found", { status: 404 }));
-		}) as typeof fetch;
+		}) as unknown as typeof fetch;
 
 		const { container } = renderFilesPage();
 
@@ -1073,7 +1075,7 @@ describe("FilesPage", () => {
 
 				return Promise.resolve(new Response("Not found", { status: 404 }));
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		const { container } = renderFilesPage();
 
@@ -1146,7 +1148,7 @@ describe("FilesPage", () => {
 				}
 				return Promise.resolve(new Response("Not found", { status: 404 }));
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		return stageBodies;
 	}
 
@@ -1277,7 +1279,7 @@ describe("FilesPage", () => {
 				);
 			}
 			return Promise.resolve(new Response("Not found", { status: 404 }));
-		}) as typeof fetch;
+		}) as unknown as typeof fetch;
 
 		const { container } = renderFilesPage();
 		await waitFor(() => {
@@ -1362,7 +1364,7 @@ describe("FilesPage", () => {
 				return Promise.resolve(
 					new Response("current\n", { headers: { "x-file-mtime-ms": "1" } }),
 				);
-			}) as typeof fetch;
+			}) as unknown as typeof fetch;
 		}
 		const unstaged = { path: "app.ts", status: "modified", staged: false };
 		const staged = { path: "app.ts", status: "modified", staged: true };
@@ -1500,7 +1502,7 @@ describe("FilesPage", () => {
 				}
 				return Promise.resolve(new Response("Not found", { status: 404 }));
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		const { container } = renderFilesPage();
 		await waitFor(() => {
@@ -1575,7 +1577,7 @@ describe("FilesPage", () => {
 				}
 				return Promise.resolve(new Response("Not found", { status: 404 }));
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		const { container } = renderFilesPage();
 		await waitFor(() => {
@@ -1649,7 +1651,7 @@ describe("FilesPage", () => {
 				}
 				return Promise.resolve(new Response("Not found", { status: 404 }));
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		const { container } = renderFilesPage();
 		await waitFor(() => {
@@ -1740,7 +1742,7 @@ describe("FilesPage", () => {
 
 				return Promise.resolve(new Response("Not found", { status: 404 }));
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		const { container } = renderFilesPage();
 
@@ -1808,7 +1810,7 @@ describe("FilesPage", () => {
 
 				return Promise.resolve(new Response("Not found", { status: 404 }));
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 
 		const { container } = renderFilesPage();
 
@@ -1878,7 +1880,7 @@ describe("FilesPage", () => {
 		expect(screen.getByText("Read-only: writes are disabled")).not.toBeNull();
 		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 		const stageButtons = Array.from(
-			container.querySelectorAll("button:not([role=tab])"),
+			container.querySelectorAll<HTMLButtonElement>("button:not([role=tab])"),
 		).filter((button) => button.textContent?.startsWith("Stage"));
 		// Only the bar's whole-file action remains, and it is disabled.
 		expect(stageButtons.length).toBe(1);
@@ -1963,7 +1965,7 @@ describe("FilesPage", () => {
 				);
 			}
 			return Promise.resolve(new Response("Not found", { status: 404 }));
-		}) as typeof fetch;
+		}) as unknown as typeof fetch;
 
 		renderFilesPage();
 
@@ -2016,7 +2018,7 @@ describe("committing", () => {
 				}
 				return Promise.resolve(new Response("Not found", { status: 404 }));
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		return commitBodies;
 	}
 
@@ -2112,7 +2114,7 @@ describe("committing", () => {
 			String(input).includes("/api/git/commit")
 				? Promise.reject(new TypeError("Failed to fetch"))
 				: answer(input),
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		renderFilesPage();
 		const box = await messageBox();
 		fireEvent.change(box, { target: { value: "Change the app" } });
@@ -2141,7 +2143,7 @@ describe("committing", () => {
 						})
 					: new Response("Not found", { status: 404 }),
 			),
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		renderFilesPage();
 		fireEvent.change(await messageBox(), {
 			target: { value: "Change the app" },
@@ -2290,7 +2292,7 @@ describe("switching between a file's unstaged and staged changes", () => {
 					new Response("current\n", { headers: { "x-file-mtime-ms": "1" } }),
 				);
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		return urls;
 	}
 
@@ -2456,7 +2458,7 @@ describe("switching between a file's unstaged and staged changes", () => {
 					}),
 				);
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		const { container } = renderFilesPage(["/files?path=new.txt&staged=false"]);
 		// The lines the editor on screen offers to pick, once git's diff has
 		// placed them.
@@ -2585,7 +2587,7 @@ describe("switching between a file's unstaged and staged changes", () => {
 				}
 				return answer(input, init);
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		const { container } = renderFilesPage(["/files?path=app.ts&staged=true"]);
 		const strip = await enabledStrip("Unstage the change at line 1");
 		const before = urls.length;
@@ -2734,7 +2736,7 @@ describe("staging and unstaging from the editor", () => {
 					new Response(WORKING, { headers: { "x-file-mtime-ms": "1" } }),
 				);
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		return Object.assign(requests, { bodies });
 	}
 
@@ -3106,7 +3108,7 @@ describe("saving from the editor", () => {
 				if (url.includes("/api/git/base-content")) return new Response(INDEX);
 				return new Response(WORKING, { headers: { "x-file-mtime-ms": "1" } });
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		return Object.assign(requests, { saves });
 	}
 
@@ -3382,7 +3384,7 @@ describe("saving from the editor", () => {
 				}
 				return new Response(WORKING, { headers: { "x-file-mtime-ms": "1" } });
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		const { container } = renderFilesPage(["/files?path=app.ts&staged=false"]);
 		await findEditableEditor(container);
 		const { EditorView } = await import("@codemirror/view");
@@ -3469,7 +3471,7 @@ describe("saving from the editor", () => {
 				}
 				return new Response("one\n", { headers: { "x-file-mtime-ms": "1" } });
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		const { container } = renderFilesPage(["/files?path=new.txt&staged=false"]);
 		await waitFor(() => {
 			expect(strips(container)).toEqual(["Stage the change at line 1"]);
@@ -3738,7 +3740,7 @@ describe("the tree of unchanged files", () => {
 				}
 				return Promise.resolve(new Response("Not found", { status: 404 }));
 			},
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		const { container, listed } = renderFilesPage(
 			["/files"],
 			{},
@@ -3846,7 +3848,7 @@ describe("the tree of unchanged files", () => {
 				}
 			}
 			return Promise.resolve(new Response("Not found", { status: 404 }));
-		}) as typeof fetch;
+		}) as unknown as typeof fetch;
 		const { container } = renderFilesPage(
 			["/files"],
 			{},
@@ -3886,7 +3888,7 @@ describe("the tree of unchanged files", () => {
 				});
 			}
 			return Promise.resolve(new Response("Not found", { status: 404 }));
-		}) as typeof fetch;
+		}) as unknown as typeof fetch;
 		let answerRoot = (_entries: DirEntry[]) => {};
 		const root = new Promise<DirEntry[]>((resolve) => {
 			answerRoot = resolve;
@@ -3934,7 +3936,7 @@ describe("the tree of unchanged files", () => {
 					? json({ files })
 					: new Response("Not found", { status: 404 }),
 			),
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		const folders: Folders = {
 			".": [folder("src"), file("gone.txt"), file("README.md")],
 			src: [file("a.ts")],
@@ -3979,7 +3981,7 @@ describe("the tree of unchanged files", () => {
 					? json({ files: [] })
 					: new Response("Not found", { status: 404 }),
 			),
-		) as typeof fetch;
+		) as unknown as typeof fetch;
 		const folders: Folders = {
 			".": [folder("docs"), folder("src"), file("README.md")],
 			src: [folder("lib"), file("a.ts")],
@@ -4078,7 +4080,7 @@ describe("a directory without git", () => {
 				return Promise.resolve(content.clone());
 			}
 			return Promise.resolve(new Response("Not found", { status: 404 }));
-		}) as typeof fetch;
+		}) as unknown as typeof fetch;
 	}
 
 	async function openFile(container: HTMLElement, name: string) {

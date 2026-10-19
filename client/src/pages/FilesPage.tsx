@@ -440,7 +440,9 @@ export function FilesPage({
 	// and need not render again as a file opens or closes.
 	const handleSelectTreeFile = useCallback(
 		(path: string) => {
-			const params = notGitRepo ? { path } : { path, staged: "false" };
+			const params: Record<string, string> = notGitRepo
+				? { path }
+				: { path, staged: "false" };
 			navigate({ search: `?${createSearchParams(params)}` });
 		},
 		[navigate, notGitRepo],

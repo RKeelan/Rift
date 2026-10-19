@@ -1421,7 +1421,12 @@ describe("POST /api/git/stage and /api/git/unstage (new files by line)", () => {
 	}
 
 	// The status entries a response gives for one file.
-	function entries(res: { body: { files: { path: string }[] } }, name: string) {
+	function entries(
+		res: {
+			body: { files: { path: string; status: string; staged: boolean }[] };
+		},
+		name: string,
+	) {
 		return res.body.files.filter((f) => f.path === name);
 	}
 

@@ -3246,7 +3246,7 @@ export function TextFileEditor({
 						className="text-file-editor-action"
 						onMouseDown={keepKeyboard}
 						onClick={() => {
-							if (!mainAction.disabled) mainAction.onClick();
+							if (!mainAction.disabled) mainAction.onClick(mtimeMs);
 						}}
 						aria-disabled={Boolean(mainAction.disabled)}
 						title={mainAction.title}

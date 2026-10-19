@@ -657,7 +657,7 @@ describe("change navigation", () => {
 		globalThis.fetch = (async () =>
 			new Response("a\nB\nc\nD\ne\n", {
 				headers: { "x-file-mtime-ms": "1" },
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 
 		const { container } = render(
 			<TextFileEditor
@@ -713,7 +713,7 @@ describe("change navigation", () => {
 		globalThis.fetch = (async () =>
 			new Response("a\nB\nc\nD\ne\n", {
 				headers: { "x-file-mtime-ms": "1" },
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 
 		const props = { filePath: "notes.txt", repo: "test-repo" };
 		const { container, rerender } = render(<TextFileEditor {...props} />);
@@ -757,7 +757,7 @@ describe("change navigation", () => {
 			globalThis.fetch = (async () =>
 				new Response("a\nB\nc\nD\ne\n", {
 					headers: { "x-file-mtime-ms": "1" },
-				})) as typeof fetch;
+				})) as unknown as typeof fetch;
 			// What the editor shows in each frame the page renders.
 			const frames: {
 				waiting: boolean;
@@ -957,7 +957,7 @@ describe("change navigation", () => {
 		globalThis.fetch = (async () =>
 			new Response("a\nb\nc\n", {
 				headers: { "x-file-mtime-ms": "1" },
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 
 		const { container } = render(
 			<TextFileEditor
@@ -987,7 +987,7 @@ describe("change navigation", () => {
 		globalThis.fetch = (async () =>
 			new Response("a\nb\nc\n", {
 				headers: { "x-file-mtime-ms": "1" },
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 
 		const { container } = render(
 			<Editor filePath="notes.txt" repo="test-repo" />,
@@ -1017,7 +1017,7 @@ describe("the on-screen keyboard", () => {
 		globalThis.fetch = (async () =>
 			new Response("a\nb\nc\n", {
 				headers: { "x-file-mtime-ms": "1" },
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 		const { container } = render(
 			<TextFileEditor filePath="notes.txt" repo="test-repo" />,
 		);
@@ -1048,7 +1048,7 @@ describe("the on-screen keyboard", () => {
 				return (
 					effects !== undefined &&
 					(effects as { type: unknown }).type ===
-						EditorView.scrollIntoView(0).type
+						(EditorView.scrollIntoView(0) as unknown as { type: unknown }).type
 				);
 			}).length;
 		return { view, scrolls };
@@ -2847,7 +2847,7 @@ describe("line picking", () => {
 		globalThis.fetch = (async () =>
 			new Response(NEW_FILE.file, {
 				headers: { "x-file-mtime-ms": "1" },
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 		const container = document.createElement("div");
 		document.body.append(container);
 		const root = createRoot(container);
@@ -4238,7 +4238,7 @@ describe("refreshed change context", () => {
 		globalThis.fetch = (async () =>
 			new Response("a\nB\nc\n", {
 				headers: { "x-file-mtime-ms": "1" },
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 
 		const { container, rerender } = render(
 			<TextFileEditor
@@ -4395,7 +4395,7 @@ describe("refreshed change context", () => {
 			globalThis.fetch = (async () =>
 				new Response("a\nB\n", {
 					headers: { "x-file-mtime-ms": "1" },
-				})) as typeof fetch;
+				})) as unknown as typeof fetch;
 			const props = {
 				filePath: "notes.txt",
 				repo: "test-repo",
@@ -4605,7 +4605,7 @@ describe("refreshed change context", () => {
 			globalThis.fetch = (async () =>
 				new Response(FILE, {
 					headers: { "x-file-mtime-ms": "1" },
-				})) as typeof fetch;
+				})) as unknown as typeof fetch;
 			const props =
 				context.text === undefined
 					? {
@@ -4822,7 +4822,7 @@ describe("emptied files", () => {
 		globalThis.fetch = (async () =>
 			new Response("", {
 				headers: { "x-file-mtime-ms": "1" },
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 
 		const { container } = render(
 			<TextFileEditor
@@ -4920,7 +4920,7 @@ describe("line wrapping", () => {
 		globalThis.fetch = (async () =>
 			new Response("alpha\nbeta\n", {
 				headers: { "x-file-mtime-ms": "1" },
-			})) as typeof fetch;
+			})) as unknown as typeof fetch;
 	});
 
 	afterEach(() => {

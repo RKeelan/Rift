@@ -51,7 +51,7 @@ const globals = [
 for (const key of globals) {
 	if (key in window) {
 		(globalThis as Record<string, unknown>)[key] = (
-			window as Record<string, unknown>
+			window as unknown as Record<string, unknown>
 		)[key];
 	}
 }

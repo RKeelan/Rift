@@ -562,7 +562,10 @@ describe("opening a file", () => {
 			headToken: 0,
 			contentToken: 0,
 		});
-		const options = (staged: boolean, diffRefreshToken: number) => ({
+		const options = (
+			staged: boolean,
+			diffRefreshToken: number,
+		): Parameters<typeof useChangeContext>[0] => ({
 			repoName: "test-repo",
 			path: "both.txt",
 			staged,
@@ -580,7 +583,7 @@ describe("opening a file", () => {
 			initialProps: options(true, 0),
 		});
 		expect(unstaged.result.current.diffLoading).toBe(true);
-		expect(requests).toEqual([]);
+		expect(requests).toEqual<string[]>([]);
 
 		const answer = await opened.request.read();
 		const landed = (props: ReturnType<typeof options>) => ({
@@ -590,14 +593,14 @@ describe("opening a file", () => {
 		unstaged.rerender(landed(options(false, 0)));
 		staged.rerender(landed(options(true, 0)));
 		expect(unstaged.result.current).toEqual({
-			comparisonContent: REPO["both.txt"].index,
-			diff: REPO["both.txt"].unstagedDiff,
+			comparisonContent: REPO["both.txt"].index as string,
+			diff: REPO["both.txt"].unstagedDiff as string,
 			diffExact: true,
 			diffLoading: false,
 		});
 		expect(staged.result.current).toEqual({
-			comparisonContent: REPO["both.txt"].head,
-			diff: REPO["both.txt"].stagedDiff,
+			comparisonContent: REPO["both.txt"].head as string,
+			diff: REPO["both.txt"].stagedDiff as string,
 			diffExact: true,
 			diffLoading: false,
 		});
