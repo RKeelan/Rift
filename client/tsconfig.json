@@ -11,8 +11,9 @@
     "jsx": "react-jsx",
     "allowImportingTsExtensions": true,
     "noEmit": true,
+    "types": ["bun", "vite/client"],
     "composite": true
   },
-  "references": [{ "path": "../shared" }],
+  "references": [{ "path": "../shared" }, { "path": "../server" }],
   "include": ["src"]
 }

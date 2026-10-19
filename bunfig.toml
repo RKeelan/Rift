@@ -1,2 +1,5 @@
+[install]
+exact = true
+
 [test]
 preload = ["./client/src/__tests__/setup.ts"]

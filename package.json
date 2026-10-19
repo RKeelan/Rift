@@ -4,10 +4,10 @@
   "private": true,
   "workspaces": ["shared", "server", "client"],
   "scripts": {
-    "dev": "concurrently -n server,client -c blue,green \"bun run --filter server dev\" \"bun run --filter client dev\"",
+    "dev": "bun run --parallel --filter server --filter client dev",
     "prod": "bun run build && bun run --filter server dev",
     "tailscale": "tailscale serve --bg --set-path=/rift 13000",
-    "build": "bun run --filter shared build && bun run --filter server build && bun run --filter client build",
+    "build": "bun check && bun run --filter server build && bun run --filter client build",
     "lint": "biome lint .",
     "lint:pkg": "npmPkgJsonLint . shared server client",
     "format:check": "biome format .",
@@ -20,7 +20,6 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.15",
-    "concurrently": "10.0.5",
     "npm-package-json-lint": "11.0.0",
     "typescript": "7.0.2"
   }

@@ -5,8 +5,8 @@
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "build": "tsc -b",
+    "dev": "cd .. && bun --watch server/src/index.ts",
+    "build": "bun build src/index.ts --target bun --packages external --outdir dist --sourcemap=linked",
     "start": "bun dist/index.js"
   },
   "dependencies": {
@@ -14,9 +14,9 @@
     "shared": "workspace:*"
   },
   "devDependencies": {
+    "@types/bun": "1.4.3",
     "@types/express": "5.0.6",
     "@types/supertest": "7.2.1",
-    "supertest": "7.3.0",
-    "tsx": "4.23.15"
+    "supertest": "7.3.0"
   }
 }

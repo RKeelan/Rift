@@ -13,9 +13,9 @@
     "sourceMap": true,
     "outDir": "dist",
     "rootDir": "src",
-    "composite": true
+    "composite": true,
+    "types": ["bun"]
   },
   "references": [{ "path": "../shared" }],
-  "include": ["src"],
-  "exclude": ["src/**/*.test.ts"]
+  "include": ["src"]
 }

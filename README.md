@@ -102,7 +102,8 @@ REPOS_ROOT=/path/to/repos bun run prod
 ## Development
 
 ```powershell
-bun run build        # build all workspaces
+bun check            # type check every workspace
+bun run build        # type check, then build the server and client
 bun test             # run tests
 bun run lint         # lint with Biome
 bun run format:check # check formatting with Biome
