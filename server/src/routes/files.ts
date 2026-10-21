@@ -4,6 +4,8 @@ import type { Request, Response } from "express";
 import { Router } from "express";
 import { locateRepo } from "../gitRepo.js";
 import {
+	isDotGit,
+	PATH_FORBIDDEN,
 	type RepoRoot,
 	resolveRepoInRoots,
 	resolveSafePath,
@@ -182,12 +184,7 @@ export function fileRoutes(roots: RepoRoot[]): Router {
 		const resolved = await resolveSafePath(workingDir, requestedPath);
 
 		if (!resolved) {
-			res.status(403).json({
-				error: {
-					code: "PATH_FORBIDDEN",
-					message: "Path escapes the working directory",
-				},
-			});
+			res.status(PATH_FORBIDDEN.status).json({ error: PATH_FORBIDDEN.error });
 			return;
 		}
 
@@ -211,6 +208,8 @@ export function fileRoutes(roots: RepoRoot[]): Router {
 
 			for (const dirent of dirents) {
 				if (!dirent.isFile() && !dirent.isDirectory()) continue;
+				// A .git cannot be opened, so it is never listed
+				if (isDotGit(dirent.name)) continue;
 
 				const entryType = dirent.isDirectory() ? "directory" : "file";
 				const entryPath = path.join(resolved, dirent.name);
@@ -236,13 +235,10 @@ export function fileRoutes(roots: RepoRoot[]): Router {
 				entries.push({ name: dirent.name, type: entryType, size });
 			}
 
-			// In a git repo, leave out what it ignores, and git's own .git,
-			// which it never tracks
+			// In a git repo, leave out what it ignores
 			const ignored = await getIgnoredPaths(workingDir, relativePaths);
 			if (ignored) {
-				entries = entries.filter(
-					(entry, i) => entry.name !== ".git" && !ignored.has(relativePaths[i]),
-				);
+				entries = entries.filter((_, i) => !ignored.has(relativePaths[i]));
 			}
 
 			// Sort: directories first, then alphabetically
@@ -291,12 +287,7 @@ export function fileRoutes(roots: RepoRoot[]): Router {
 		const resolved = await resolveSafePath(workingDir, requestedPath);
 
 		if (!resolved) {
-			res.status(403).json({
-				error: {
-					code: "PATH_FORBIDDEN",
-					message: "Path escapes the working directory",
-				},
-			});
+			res.status(PATH_FORBIDDEN.status).json({ error: PATH_FORBIDDEN.error });
 			return;
 		}
 
@@ -396,12 +387,7 @@ export function fileRoutes(roots: RepoRoot[]): Router {
 		const resolved = await resolveSafePath(workingDir, requestedPath);
 
 		if (!resolved) {
-			res.status(403).json({
-				error: {
-					code: "PATH_FORBIDDEN",
-					message: "Path escapes the working directory",
-				},
-			});
+			res.status(PATH_FORBIDDEN.status).json({ error: PATH_FORBIDDEN.error });
 			return;
 		}
 

@@ -1,14 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-// Returns realpath(p), or realpath of the deepest existing ancestor when p
-// itself does not yet exist. Used so callers can validate symlink-resolved
-// containment for paths that may not exist (e.g. files about to be written).
+// Returns realpath(p), or, when p does not yet exist, realpath of its deepest
+// existing ancestor with the rest of p appended. Used so callers can validate
+// symlink-resolved containment for paths that may not exist (e.g. files about
+// to be written).
 async function realpathOfNearest(p: string): Promise<string | null> {
 	let current = p;
 	while (true) {
 		try {
-			return await fs.realpath(current);
+			const real = await fs.realpath(current);
+			return current === p ? real : path.join(real, path.relative(current, p));
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code !== "ENOENT") return null;
 			const parent = path.dirname(current);
@@ -26,9 +28,35 @@ function isWithin(dir: string, candidate: string): boolean {
 }
 
 /**
+ * Whether a file name opens git's own `.git`. Windows and macOS match names
+ * case-insensitively, and Windows also drops trailing dots and spaces and
+ * reads what follows a colon as a stream, so `.GIT`, `.git.` and
+ * `.git::$INDEX_ALLOCATION` all open `.git` there.
+ */
+export function isDotGit(name: string): boolean {
+	let base = name;
+	if (process.platform === "win32") {
+		base = base.replace(/:.*$/s, "").replace(/[. ]+$/, "");
+	}
+	if (process.platform === "win32" || process.platform === "darwin") {
+		base = base.toLowerCase();
+	}
+	return base === ".git";
+}
+
+/** What an endpoint answers with for a path resolveSafePath refuses. */
+export const PATH_FORBIDDEN = {
+	status: 403,
+	error: {
+		code: "PATH_FORBIDDEN",
+		message: "Path is outside the working directory or inside .git",
+	},
+};
+
+/**
  * Resolves a user-supplied path against the working directory and rejects
  * any result that escapes it (e.g. `../`, absolute paths, or symlinks that
- * point outside the working directory).
+ * point outside the working directory), or that lies inside a `.git`.
  *
  * Returns the resolved absolute path, or `null` if the path is forbidden.
  */
@@ -44,6 +72,16 @@ export async function resolveSafePath(
 	const realResolved = await realpathOfNearest(resolved);
 	if (!realDir || !realResolved) return null;
 	if (!isWithin(realDir, realResolved)) return null;
+
+	// git runs commands its own files name, such as hooks and the drivers in
+	// its config, so no path may reach into a `.git`: the repository's, a
+	// nested repository's, or the `.git` file of a worktree, which says where
+	// its repository is. The real path shows every spelling that opens one,
+	// such as `.GIT` or `GIT~1`, and every symbolic link into one. A hard link
+	// into one has no reparse point to resolve, so this cannot see it. The
+	// whole path is checked, so a working directory inside a `.git` is refused
+	// too, as is one beneath a directory named `.git`, where no root belongs.
+	if (realResolved.split(path.sep).some(isDotGit)) return null;
 
 	return resolved;
 }

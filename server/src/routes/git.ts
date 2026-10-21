@@ -6,6 +6,7 @@ import { Router } from "express";
 import { deletionStagingLine } from "shared";
 import { gitLog, gitStatus, type StatusFile } from "../gitOutput.js";
 import {
+	PATH_FORBIDDEN,
 	type RepoRoot,
 	resolveRepoInRoots,
 	resolveSafePath,
@@ -780,15 +781,7 @@ async function readOpenGitParts(
 	const { toplevel } = repo;
 	const inRepo =
 		toplevel === dir ? resolved : await resolveSafePath(toplevel, filePath);
-	if (!inRepo) {
-		return parts.map(() => ({
-			status: 403,
-			error: {
-				code: "PATH_FORBIDDEN",
-				message: "Path escapes the working directory",
-			},
-		}));
-	}
+	if (!inRepo) return parts.map(() => PATH_FORBIDDEN);
 	const relativePath = path.relative(toplevel, inRepo);
 	const gitPath = toGitPath(relativePath);
 	const read = {
@@ -972,12 +965,7 @@ async function handleStageAction(
 	const { toplevel } = repo;
 	const resolved = await resolveSafePath(toplevel, filePath);
 	if (!resolved) {
-		res.status(403).json({
-			error: {
-				code: "PATH_FORBIDDEN",
-				message: "Path escapes the working directory",
-			},
-		});
+		res.status(PATH_FORBIDDEN.status).json({ error: PATH_FORBIDDEN.error });
 		return;
 	}
 
@@ -1345,12 +1333,7 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 		const { toplevel } = repo;
 		const resolved = await resolveSafePath(toplevel, filePath);
 		if (!resolved) {
-			res.status(403).json({
-				error: {
-					code: "PATH_FORBIDDEN",
-					message: "Path escapes the working directory",
-				},
-			});
+			res.status(PATH_FORBIDDEN.status).json({ error: PATH_FORBIDDEN.error });
 			return;
 		}
 
@@ -1404,12 +1387,7 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 		const { toplevel } = repo;
 		const resolved = await resolveSafePath(toplevel, filePath);
 		if (!resolved) {
-			res.status(403).json({
-				error: {
-					code: "PATH_FORBIDDEN",
-					message: "Path escapes the working directory",
-				},
-			});
+			res.status(PATH_FORBIDDEN.status).json({ error: PATH_FORBIDDEN.error });
 			return;
 		}
 
@@ -1459,12 +1437,7 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 		const { toplevel } = repo;
 		const resolved = await resolveSafePath(toplevel, filePath);
 		if (!resolved) {
-			res.status(403).json({
-				error: {
-					code: "PATH_FORBIDDEN",
-					message: "Path escapes the working directory",
-				},
-			});
+			res.status(PATH_FORBIDDEN.status).json({ error: PATH_FORBIDDEN.error });
 			return;
 		}
 
@@ -1542,12 +1515,7 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 		if (dir === null) return;
 		const resolved = await resolveSafePath(dir, filePath);
 		if (!resolved) {
-			res.status(403).json({
-				error: {
-					code: "PATH_FORBIDDEN",
-					message: "Path escapes the working directory",
-				},
-			});
+			res.status(PATH_FORBIDDEN.status).json({ error: PATH_FORBIDDEN.error });
 			return;
 		}
 
