@@ -1185,7 +1185,7 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 			await runGit(toplevel, ["commit", "-F", "-"], { input: message });
 			commit = (await gitText(toplevel, ["rev-parse", "HEAD"])).trim();
 		} catch (err) {
-			// A failing hook or a missing identity reads best in git's own words.
+			// A locked index or a missing identity reads best in git's own words.
 			res.status(500).json({
 				error: {
 					code: "GIT_ERROR",

@@ -87,6 +87,8 @@ $env:RIFT_ALLOW_WRITES = "1"
 
 The server logs these settings when it starts, and logs each request it refuses.
 
+Rift runs git with hooks turned off, so a commit made in Rift skips any checks a repository's hooks would make. A hook runs as the server's user, and some, such as the pre-commit framework's, run whatever commands a tracked file names; with hooks on, anyone allowed to save a file and commit could run any program on the server.
+
 ### Sub-path deployment
 
 The client is built with a base path of `/rift/`, set by `base` in `client/vite.config.ts`. Rift therefore lives at `https://<host>/rift` rather than at the host root, leaving the root free for other services on the same machine.

@@ -27,7 +27,12 @@ const recordingSpawn = ((
 	args: string[],
 	...rest: unknown[]
 ) => {
-	started.push(args.filter((arg) => arg !== "--no-optional-locks").join(" "));
+	// Each option comes before the subcommand, and `-c` takes a value.
+	let subcommand = 0;
+	while (args[subcommand]?.startsWith("-")) {
+		subcommand += args[subcommand] === "-c" ? 2 : 1;
+	}
+	started.push(args.slice(subcommand).join(" "));
 	return (realModule.spawn as (...all: unknown[]) => unknown)(
 		command,
 		args,

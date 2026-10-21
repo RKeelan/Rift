@@ -82,9 +82,9 @@ let located: Promise<GitCommand> | undefined;
  * git in `<Git>/mingw64/bin` with that directory and `<Git>/usr/bin` at the
  * front of the PATH. Rift starts the real git itself, with the same PATH, so
  * each command is one process rather than two, and what git runs in turn,
- * such as hooks, filters and credential helpers, still finds Git for
- * Windows' tools. Elsewhere, and when the real git cannot be found, it is the
- * `git` on the PATH.
+ * such as filters and credential helpers, still finds Git for Windows'
+ * tools. Elsewhere, and when the real git cannot be found, it is the `git` on
+ * the PATH.
  */
 export function gitCommand(): Promise<GitCommand> {
 	located ??= findGit(process.platform, gitExecPath, isFile, process.env);
@@ -146,10 +146,29 @@ export async function findGit(
 }
 
 /**
+ * The directory git is told to find hooks in, where none can ever be: it lies
+ * beneath the executable running Rift, and no file system lets a path pass
+ * through a file. Anyone able to replace that file with a directory could
+ * replace Rift itself. Neither `/dev/null` nor Node's `os.devNull` serves on
+ * Windows. Git for Windows looks for hooks beneath the first at
+ * `<drive>:\dev\null`, where any user can create directories, and the null
+ * device the second names opens under any name beneath it.
+ */
+const NO_HOOKS = path.join(process.execPath, "no-hooks");
+
+/**
  * Runs a git command in `cwd`, resolving with its output once it exits, or
  * rejecting with a GitError when it fails. A command fails when it exits with
  * a code other than 0 that `options.accept` does not accept; anything it
  * prints on stderr, such as a line-ending warning, is no failure in itself.
+ *
+ * No command runs the repository's hooks. A hook can run anything, and the
+ * pre-commit framework's runs the commands a tracked file names, so a hook
+ * would let anyone who can save a file and commit run programs as the
+ * server's user. Every command sets `core.hooksPath` to NO_HOOKS, and a value
+ * given on the command line overrides the repository's own, in git and in
+ * any git it starts. `--no-verify` would not do, since it skips only the
+ * `pre-commit` and `commit-msg` hooks.
  *
  * `git status` refreshes the index when it can, which holds the index's lock
  * for a moment, and a stage or commit that wants the lock meanwhile fails at
@@ -173,12 +192,11 @@ export async function runGit(
 	const start = performance.now();
 	let result: GitResult;
 	try {
-		result = await spawnProcess(binary, ["--no-optional-locks", ...args], {
-			cwd,
-			env,
-			input: options.input,
-			maxOutput: options.maxOutput,
-		});
+		result = await spawnProcess(
+			binary,
+			["--no-optional-locks", "-c", `core.hooksPath=${NO_HOOKS}`, ...args],
+			{ cwd, env, input: options.input, maxOutput: options.maxOutput },
+		);
 	} finally {
 		const time = gitTimes.getStore();
 		if (time) {
@@ -217,7 +235,7 @@ const PIPE_GRACE_MS = 50;
  * process.
  *
  * A process normally closes its output pipes as it exits, and finishes then.
- * One that git starts in turn, such as a job a hook leaves running, can
+ * One that git starts in turn, such as a job a filter leaves running, can
  * inherit the pipes and hold them open long after git has exited. What it
  * prints is not git's, so a process whose pipes are still open PIPE_GRACE_MS
  * after it exits finishes with what it had printed, and its pipes are closed.

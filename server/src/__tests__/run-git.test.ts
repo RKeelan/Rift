@@ -57,6 +57,20 @@ describe("runGit", () => {
 		expect((error as GitError).message).toBe("fatal: Needed a single revision");
 	});
 
+	test("rejects a command that fails without a word, naming the command", async () => {
+		const args = ["rev-parse", "--verify", "--quiet", "nope"];
+		const error = await runGit(repoDir, args).then(
+			() => null,
+			(err: unknown) => err,
+		);
+
+		expect(error).toBeInstanceOf(GitError);
+		expect((error as GitError).exitCode).toBe(1);
+		expect((error as GitError).message).toBe(
+			"git rev-parse --verify --quiet nope exited with code 1",
+		);
+	});
+
 	test("rejects a command that fails with its message on stdout", async () => {
 		// Committing with nothing staged exits 1 and says why on stdout alone.
 		const error = await runGit(repoDir, ["commit", "-m", "Nothing"]).then(
@@ -116,23 +130,25 @@ describe("runGit", () => {
 	});
 
 	test("finishes once git exits, though a job it started holds its output", async () => {
-		// A job a hook leaves running inherits git's stderr and keeps it open.
-		const hook = path.join(repoDir, ".git", "hooks", "post-commit");
-		await fs.writeFile(
-			hook,
-			"#!/bin/sh\n(cd / && sleep 3 && echo late >&2) &\necho 'hook done' >&2\n",
+		// A job a filter leaves running inherits git's stderr and keeps it open.
+		git(
+			"config",
+			"filter.slow.clean",
+			"(cd / && sleep 3 && echo late >&2) </dev/null >/dev/null & echo 'filter done' >&2; cat",
 		);
-		await fs.chmod(hook, 0o755);
+		await fs.writeFile(
+			path.join(repoDir, ".gitattributes"),
+			"a.txt filter=slow\n",
+		);
 		await fs.writeFile(path.join(repoDir, "a.txt"), "a\n");
-		git("add", "a.txt");
 
 		const start = performance.now();
-		const result = await runGit(repoDir, ["commit", "-q", "-m", "Add a"]);
+		const result = await runGit(repoDir, ["add", "a.txt"]);
 
 		expect(performance.now() - start).toBeLessThan(2000);
-		expect(result.stderr).toContain("hook done");
+		expect(result.stderr).toContain("filter done");
 		expect(result.stderr).not.toContain("late");
-		expect(git("log", "-1", "--format=%s")).toBe("Add a\n");
+		expect(git("diff", "--cached", "--name-only")).toBe("a.txt\n");
 	});
 
 	test("takes an exit code the caller accepts as success", async () => {
@@ -176,18 +192,39 @@ describe("runGit", () => {
 		expect((await fs.readFile(indexFile)).equals(before)).toBe(true);
 	});
 
-	test("runs hooks that use Git's shell tools", async () => {
+	test("runs filters that use Git's shell tools", async () => {
+		git("config", "filter.sed.clean", "sed s/b/X/");
+		await fs.writeFile(
+			path.join(repoDir, ".gitattributes"),
+			"a.txt filter=sed\n",
+		);
+		await fs.writeFile(path.join(repoDir, "a.txt"), "abc\n");
+
+		await runGit(repoDir, ["add", "a.txt"]);
+
+		expect(git("show", ":a.txt")).toBe("aXc\n");
+	});
+
+	test("runs none of the repository's hooks", async () => {
 		const hook = path.join(repoDir, ".git", "hooks", "pre-commit");
 		await fs.writeFile(
 			hook,
-			"#!/bin/sh\necho abc | sed s/b/X/ | grep -q aXc || exit 1\n",
+			"#!/bin/sh\necho 'the hook refused' >&2\nexit 1\n",
 		);
 		await fs.chmod(hook, 0o755);
 		await fs.writeFile(path.join(repoDir, "a.txt"), "a\n");
 		git("add", "a.txt");
+		// git run any other way runs the hook, which refuses the commit.
+		expect(() =>
+			execFileSync("git", ["commit", "-q", "-m", "Add a"], {
+				cwd: repoDir,
+				stdio: "pipe",
+			}),
+		).toThrow("the hook refused");
 
-		await runGit(repoDir, ["commit", "-q", "-F", "-"], { input: "Add a\n" });
+		const result = await runGit(repoDir, ["commit", "-q", "-m", "Add a"]);
 
+		expect(result.stderr).not.toContain("the hook refused");
 		expect(git("log", "-1", "--format=%s")).toBe("Add a\n");
 	});
 });
