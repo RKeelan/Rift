@@ -16,6 +16,12 @@ const server = app.listen(config.port, host, () => {
 			? `Allowed Tailscale logins: ${config.allowedLogins.join(", ")}`
 			: "Allowed Tailscale logins: none; every proxied request is refused",
 	);
+	const allowedHosts = config.allowedHosts ?? [];
+	console.log(
+		allowedHosts.length > 0
+			? `Allowed hosts: loopback, ${allowedHosts.join(", ")}`
+			: "Allowed hosts: loopback only; every proxied request is refused",
+	);
 	console.log(
 		config.allowWrites
 			? "Writes: allowed"

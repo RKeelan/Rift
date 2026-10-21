@@ -2,7 +2,8 @@
 // resolve tailnet names. It does what `tailscale serve --set-path=/rift` does:
 // strip the prefix and forward to the service on loopback. It adds no proxy
 // headers, so the service treats each request as local, as it does the Vite dev
-// server's.
+// server's. It passes the browser's Host through, so the service refuses a page
+// that reached the proxy by pointing its own domain at 127.0.0.1.
 //
 //   bun scripts/emulator-proxy.ts
 //   adb reverse tcp:8080 tcp:13001
@@ -20,7 +21,6 @@ Bun.serve({
 		if (path === "/rift") path = "/";
 		else if (path.startsWith("/rift/")) path = path.slice("/rift".length);
 		const headers = new Headers(req.headers);
-		headers.delete("host");
 		headers.delete("accept-encoding");
 		const body =
 			req.method === "GET" || req.method === "HEAD"

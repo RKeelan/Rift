@@ -58,17 +58,25 @@ bun run tailscale && bun run prod
 
 The server binds to `127.0.0.1` by default, and refuses to start if `HOST` names anything other than a loopback address: an address in `127.0.0.0/8`, `::1`, or `localhost`.
 
-Rift checks every request, for the client as well as the API, and sorts it by how it arrived:
+Rift checks every request, for the client as well as the API. First, its `Host` header must name a loopback host (`localhost`, an address in `127.0.0.0/8`, or `[::1]`) or one of the names in `RIFT_ALLOWED_HOSTS`, with or without a port. Anything else, or no `Host`, gets a 403. A web page that points its own domain at 127.0.0.1 can reach Rift from a local browser without passing through tailscaled, so it can send any header it likes, Tailscale's identity headers included. Only `Host`, which the browser sets to the page's own domain, gives it away.
+
+Rift then sorts the request by how it arrived:
 
 * A request with no proxy headers came straight from a process on this machine, such as the Vite dev server or a local browser. Rift allows it, since such a process can already read and write the files directly.
 * A request with any proxy header (`x-forwarded-for`, `forwarded`, `via`, or any `tailscale-*` header, among others) came through a proxy. Rift allows it only if `tailscale serve` identified the caller, in `tailscale-user-login`, as one of the logins in `RIFT_ALLOWED_LOGINS`. Everything else gets a 403: Funnel requests, requests from tagged devices (which carry no identity), and requests from other logins. tailscaled replaces any identity header the caller sends, so the login cannot be forged through it.
 
-The loopback binding is what makes the first rule safe. Bound to loopback, the server can be reached from another machine only through tailscaled, and everything tailscaled forwards carries proxy headers.
+The loopback binding is what makes it safe to trust requests without proxy headers. Bound to loopback, the server can be reached from another machine only through tailscaled, and everything tailscaled forwards carries proxy headers.
 
 `RIFT_ALLOWED_LOGINS` is a comma-separated list of Tailscale logins, compared case-insensitively. When it is unset or empty, every proxied request is refused, so a deployment that omits it fails closed.
 
 ```powershell
 $env:RIFT_ALLOWED_LOGINS = "you@example.com,partner@example.com"
+```
+
+`RIFT_ALLOWED_HOSTS` is a comma-separated list of the host names clients use to reach Rift through `tailscale serve`, compared case-insensitively. `tailscale serve` passes on the name the client used as `Host`, so list the machine's tailnet name. Each entry is a bare name or IPv4 address, and the server refuses to start if one has a scheme, port or path. When it is unset or empty, only loopback hosts pass, so every proxied request is refused.
+
+```powershell
+$env:RIFT_ALLOWED_HOSTS = "machine.example-tailnet.ts.net"
 ```
 
 `RIFT_ALLOW_WRITES` decides whether Rift may change anything. Unless it is `1`, `true`, `yes`, or `on`, every request that would change the filesystem or a repository (saving a file, staging, unstaging, committing) gets a 403, from local callers as well as proxied ones. The switch treats every method other than `GET`, `HEAD`, and `OPTIONS` as a write. The client reads the setting from `/api/health` and disables its editing, staging and commit controls when writes are refused.
@@ -77,7 +85,7 @@ $env:RIFT_ALLOWED_LOGINS = "you@example.com,partner@example.com"
 $env:RIFT_ALLOW_WRITES = "1"
 ```
 
-The server logs both settings when it starts, and logs each request it refuses.
+The server logs these settings when it starts, and logs each request it refuses.
 
 ### Sub-path deployment
 

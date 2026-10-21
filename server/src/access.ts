@@ -9,6 +9,13 @@ import type { RequestHandler } from "express";
 // adds forwarding headers and stamps the caller's Tailscale identity, replacing
 // any identity header the caller sent. A request carrying any sign of a proxy
 // is therefore treated as remote and must name an allowed login.
+//
+// A web page in a local browser can also reach the server, by pointing its own
+// domain at 127.0.0.1 (DNS rebinding). Its requests never pass through
+// tailscaled, so it can send any header it likes, identity headers included,
+// but the browser sets `Host` to the page's own domain. So before either rule
+// applies, a request's `Host` must name a loopback host or one of the allowed
+// host names, the names by which `tailscale serve` is reached.
 
 // Headers whose presence marks a request as having passed through a proxy.
 // tailscaled sets the `tailscale-*` identity headers and the `x-forwarded-*`
@@ -27,12 +34,20 @@ const LOGIN_HEADER = "tailscale-user-login";
 const FUNNEL_HEADER = "tailscale-funnel-request";
 
 export type RequestOrigin =
-	| { kind: "local" }
-	| { kind: "proxied"; login: string | null; funnel: boolean };
+	| { kind: "local"; host: string | null }
+	| {
+			kind: "proxied";
+			host: string | null;
+			login: string | null;
+			funnel: boolean;
+	  };
 
 export type AccessDecision =
 	| { allowed: true }
-	| { allowed: false; reason: "funnel" | "no-login" | "login-not-allowed" };
+	| {
+			allowed: false;
+			reason: "host-not-allowed" | "funnel" | "no-login" | "login-not-allowed";
+	  };
 
 function headerValue(value: string | string[] | undefined): string | null {
 	if (value === undefined) return null;
@@ -49,9 +64,11 @@ export function classifyRequest(headers: IncomingHttpHeaders): RequestOrigin {
 			PROXY_HEADER_PREFIXES.some((prefix) => lower.startsWith(prefix))
 		);
 	});
-	if (!proxied) return { kind: "local" };
+	const host = headerValue(headers.host);
+	if (!proxied) return { kind: "local", host };
 	return {
 		kind: "proxied",
+		host,
 		login: headerValue(headers[LOGIN_HEADER]),
 		funnel: headers[FUNNEL_HEADER] !== undefined,
 	};
@@ -60,7 +77,11 @@ export function classifyRequest(headers: IncomingHttpHeaders): RequestOrigin {
 export function decideAccess(
 	origin: RequestOrigin,
 	allowedLogins: ReadonlySet<string>,
+	allowedHosts: ReadonlySet<string>,
 ): AccessDecision {
+	if (!isAllowedHost(origin.host, allowedHosts)) {
+		return { allowed: false, reason: "host-not-allowed" };
+	}
 	if (origin.kind === "local") return { allowed: true };
 	if (origin.funnel) return { allowed: false, reason: "funnel" };
 	if (origin.login === null) return { allowed: false, reason: "no-login" };
@@ -77,6 +98,33 @@ export function parseAllowedLogins(value: string | undefined): string[] {
 		.split(",")
 		.map((login) => login.trim().toLowerCase())
 		.filter((login) => login.length > 0);
+}
+
+const HOST_NAME = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/;
+
+/**
+ * Splits `RIFT_ALLOWED_HOSTS` into lower-cased host names. An entry that is not
+ * a bare host name or IPv4 address, such as one with a scheme, port or path, is
+ * refused rather than cut down to its host, since the check ignores ports and
+ * paths and an entry that named them would promise a restriction it lacks.
+ */
+export function parseAllowedHosts(value: string | undefined): string[] {
+	if (!value) return [];
+	const hosts = value
+		.split(",")
+		.map((host) => host.trim().toLowerCase())
+		.filter((host) => host.length > 0);
+	for (const host of hosts) {
+		if (!HOST_NAME.test(host)) {
+			throw new Error(
+				`RIFT_ALLOWED_HOSTS entry "${host}" is not a host name or IPv4 ` +
+					"address. List the names clients use to reach Rift through " +
+					"tailscale serve, separated by commas, without a scheme, port or " +
+					"path, such as machine.example-tailnet.ts.net.",
+			);
+		}
+	}
+	return hosts;
 }
 
 const TRUTHY = new Set(["1", "true", "yes", "on"]);
@@ -106,6 +154,26 @@ export function isLoopbackHost(host: string): boolean {
 	return false;
 }
 
+// A `Host` header is a name or IPv4 address, or a bracketed IPv6 address, then
+// an optional port.
+const HOST_HEADER = /^(?:\[([^\]]*)\]|([^:[\]]*))(?::\d+)?$/;
+
+/**
+ * True when a `Host` header names a loopback host or one of `allowedHosts`,
+ * which are lower-cased. Its port, if any, is ignored.
+ */
+export function isAllowedHost(
+	value: string | null,
+	allowedHosts: ReadonlySet<string>,
+): boolean {
+	const match = value === null ? null : HOST_HEADER.exec(value);
+	if (!match) return false;
+	const [, ipv6, name] = match;
+	if (ipv6 !== undefined) return net.isIPv6(ipv6) && isLoopbackHost(ipv6);
+	if (name === undefined) return false;
+	return allowedHosts.has(name.toLowerCase()) || isLoopbackHost(name);
+}
+
 /** Returns the bind address from `HOST`, refusing anything but loopback. */
 export function resolveHost(value: string | undefined): string {
 	const host = value?.trim() || "127.0.0.1";
@@ -125,25 +193,36 @@ const DENIAL_MESSAGES: Record<
 	Exclude<AccessDecision, { allowed: true }>["reason"],
 	string
 > = {
+	"host-not-allowed":
+		"Rift does not answer to this host name; add it to RIFT_ALLOWED_HOSTS " +
+		"on the server to allow it",
 	funnel: "Rift is not available through Tailscale Funnel",
 	"no-login": "Proxied requests must carry an allowed Tailscale identity",
 	"login-not-allowed": "This Tailscale login is not allowed to use Rift",
 };
 
-/** Refuses proxied requests unless they carry an allowed Tailscale login. */
-export function identityGate(allowedLogins: readonly string[]): RequestHandler {
-	const allowed = new Set(allowedLogins.map((login) => login.toLowerCase()));
+/**
+ * Refuses requests whose `Host` is neither loopback nor an allowed host name,
+ * and proxied requests unless they carry an allowed Tailscale login.
+ */
+export function identityGate(
+	allowedLogins: readonly string[],
+	allowedHosts: readonly string[],
+): RequestHandler {
+	const logins = new Set(allowedLogins.map((login) => login.toLowerCase()));
+	const hosts = new Set(allowedHosts.map((host) => host.toLowerCase()));
 	return (req, res, next) => {
 		const origin = classifyRequest(req.headers);
-		const decision = decideAccess(origin, allowed);
+		const decision = decideAccess(origin, logins, hosts);
 		if (decision.allowed) {
 			next();
 			return;
 		}
-		const login = origin.kind === "proxied" ? origin.login : null;
+		let detail = origin.kind === "proxied" ? origin.login : null;
+		if (decision.reason === "host-not-allowed") detail = origin.host;
 		console.warn(
 			`Refused ${req.method} ${req.originalUrl}: ${decision.reason}${
-				login ? ` (${login})` : ""
+				detail ? ` (${detail})` : ""
 			}`,
 		);
 		res.status(403).json({

@@ -3,6 +3,7 @@ import path from "node:path";
 import express from "express";
 import {
 	identityGate,
+	parseAllowedHosts,
 	parseAllowedLogins,
 	parseAllowWrites,
 	writeGate,
@@ -22,6 +23,10 @@ export interface AppConfig {
 	// Tailscale logins, lower-cased, that may reach Rift through a proxy. Empty
 	// means no proxied request is allowed.
 	allowedLogins: string[];
+	// Host names, lower-cased, that a request may name in `Host` besides a
+	// loopback host. Left out or empty, only loopback hosts are allowed, so no
+	// proxied request is.
+	allowedHosts?: string[];
 	// Whether requests that change the filesystem or a repo are allowed.
 	allowWrites: boolean;
 }
@@ -217,6 +222,7 @@ export function getConfig(): AppConfig {
 		port: Number(process.env.PORT) || 13000,
 		roots: labelRoots(entries),
 		allowedLogins: parseAllowedLogins(process.env.RIFT_ALLOWED_LOGINS),
+		allowedHosts: parseAllowedHosts(process.env.RIFT_ALLOWED_HOSTS),
 		allowWrites: parseAllowWrites(process.env.RIFT_ALLOW_WRITES),
 	};
 }
@@ -261,7 +267,7 @@ export function createApp(config: AppConfig): express.Express {
 
 	// Both gates cover the whole app, static files included, and run before any
 	// body is parsed.
-	app.use(identityGate(config.allowedLogins));
+	app.use(identityGate(config.allowedLogins, config.allowedHosts ?? []));
 	app.use(writeGate(config.allowWrites));
 
 	router.use(express.json({ limit: "1mb" }));
