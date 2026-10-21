@@ -42,7 +42,7 @@ $env:REPOS_ROOT = "C:\Users\you\Src\you;C:\Users\you\OneDrive\Notes"
 
 Each root is named after its final path segment, and that label qualifies every repo name the API returns — `you/Rift`, `Notes/Journal`. Roots whose last segment collides grow leftward until the labels differ. A drive root such as `O:\` is named after its letter (`O`), and the POSIX root `/` is named `root`. A repo name always resolves against the single root it names, so one root can never reach into another.
 
-Rift only lists repositories that are immediate children of a root. Point each root directly at a directory of checkouts rather than at a tree containing them; the shallow scan is what keeps large sibling folders, such as photo or archive directories, from being walked on every dashboard load.
+Rift lists and serves only the repositories that are immediate children of a root: directories, or links to directories, with a `.git` of their own. A request naming anything else under a root, such as a folder without a `.git` or a subdirectory of a repository, finds nothing, so a root can be a directory that holds other things besides checkouts, such as a home directory, without exposing them. Rift looks no deeper than a root's children, so point each root at the directory that holds the checkouts rather than at a tree containing them; the shallow scan is what keeps large sibling folders, such as photo or archive directories, from being walked on every dashboard load.
 
 ### Serving other devices
 

@@ -58,6 +58,23 @@ export interface RepoRoot {
 }
 
 /**
+ * Whether a directory, or a symlink to one, holds a `.git` of its own: a
+ * directory in a normal repository, or a file in a linked worktree or a
+ * submodule. The repo list keeps the immediate children of a root that pass,
+ * and a repo name resolves only to one of them, so Rift serves exactly the
+ * repositories it lists.
+ */
+export async function isRepoDir(dir: string): Promise<boolean> {
+	try {
+		if (!(await fs.stat(dir)).isDirectory()) return false;
+		await fs.stat(path.join(dir, ".git"));
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Resolves a root-qualified repo name (`Notes/Journal`) by splitting the
  * leading root label off and validating the remainder against that root only.
  * Containment is enforced by `resolveRepo`, so a name can never reach across
@@ -85,9 +102,12 @@ export async function resolveRepoInRoots(
 }
 
 /**
- * Resolves a repo name (relative path like "RKeelan/Rift") against `reposRoot`
- * and validates it. Rejects absolute paths, `..` segments, and names that
- * resolve outside the root.
+ * Resolves a repo name against `reposRoot`. The name has to be a single
+ * segment naming one of the root's immediate children that `isRepoDir`
+ * accepts. Anything else under the root, such as a folder with no `.git` or a
+ * path into a repository, is not found, so a root can hold more than
+ * checkouts without exposing them. Absolute paths, `..` segments, and names
+ * that resolve outside the root are forbidden.
  */
 export async function resolveRepo(
 	reposRoot: string,
@@ -101,11 +121,10 @@ export async function resolveRepo(
 	if (!isWithin(normalizedRoot, resolved)) {
 		return { ok: false, reason: "forbidden" };
 	}
-	try {
-		const stat = await fs.stat(resolved);
-		if (!stat.isDirectory()) return { ok: false, reason: "not_found" };
-	} catch {
+	// One segment naming a child, not the root itself (`.`)
+	if (/[\\/]/.test(repoName) || resolved === normalizedRoot) {
 		return { ok: false, reason: "not_found" };
 	}
+	if (!(await isRepoDir(resolved))) return { ok: false, reason: "not_found" };
 	return { ok: true, path: resolved };
 }

@@ -26,9 +26,12 @@ beforeAll(async () => {
 	reposRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rift-files-test-"));
 	repoDir = path.join(reposRoot, repoName);
 	await fs.mkdir(repoDir);
+	const { execSync } = await import("node:child_process");
+	execSync("git init", { cwd: repoDir });
 
 	// Create directory structure:
 	// repoDir/
+	//   .git/            (git's own, which listings leave out)
 	//   alpha.txt        (text file)
 	//   beta.ts          (text file)
 	//   gamma/           (directory)
@@ -83,20 +86,6 @@ describe("GET /api/files (directory listing)", () => {
 		// Files are alphabetically sorted
 		const fileNames = files.map((f: { name: string }) => f.name);
 		expect(fileNames).toEqual([...fileNames].sort());
-	});
-
-	test("lists every entry of a directory outside a repository", async () => {
-		const res = await supertest(app).get(`/api/files?repo=${repoRef}`);
-
-		expect(res.status).toBe(200);
-		expect(res.body.entries.map((e: { name: string }) => e.name)).toEqual([
-			"delta",
-			"gamma",
-			"alpha.txt",
-			"beta.ts",
-			"binary.bin",
-			"editable.txt",
-		]);
 	});
 
 	test("returns entries with name, type, and size fields", async () => {
@@ -196,6 +185,8 @@ describe("GET /api/files (truncation)", () => {
 		);
 		const bigDir = path.join(bigReposRoot, "big-repo");
 		await fs.mkdir(bigDir);
+		const { execSync } = await import("node:child_process");
+		execSync("git init", { cwd: bigDir });
 		// Create 1,005 files to exceed the 1,000 limit
 		const promises = [];
 		for (let i = 0; i < 1005; i++) {
@@ -396,7 +387,7 @@ describe("GET /api/files/content (oversized file)", () => {
 			path.join(os.tmpdir(), "rift-files-big-"),
 		);
 		const bigDir = path.join(bigFileReposRoot, "big-file-repo");
-		await fs.mkdir(bigDir);
+		await fs.mkdir(path.join(bigDir, ".git"), { recursive: true });
 
 		// Create a file larger than 1 MB
 		const onePointFiveMB = Buffer.alloc(1.5 * 1024 * 1024, "x");
@@ -830,21 +821,26 @@ describe("PUT /api/files/content (the file's new context)", () => {
 		await save("tracked.txt", "one\ntwo\nthree\n", {});
 	});
 
-	test("answers with the mtime alone for a file outside any repository", async () => {
-		const stat = await fs.stat(path.join(repoDir, "editable.txt"));
+	test("answers with the mtime alone in a repository git refuses", async () => {
+		// A .git directory that is not a repository, which git refuses
+		const refusedDir = path.join(gitReposRoot, "refused");
+		await fs.mkdir(path.join(refusedDir, ".git"), { recursive: true });
+		const filePath = path.join(refusedDir, "notes.txt");
+		await fs.writeFile(filePath, "old\n");
+		const stat = await fs.stat(filePath);
 
-		const res = await supertest(app)
-			.put(`/api/files/content?repo=${repoRef}&path=editable.txt`)
+		const res = await supertest(gitApp)
+			.put("/api/files/content?repo=root/refused&path=notes.txt")
 			.send({
-				content: "Saved outside a repository\n",
+				content: "Saved where git refuses\n",
 				expectedMtimeMs: stat.mtimeMs,
 				context: {},
 			});
 
 		expect(res.status).toBe(200);
 		expect(Object.keys(res.body)).toEqual(["mtimeMs"]);
-		expect(await fs.readFile(path.join(repoDir, "editable.txt"), "utf-8")).toBe(
-			"Saved outside a repository\n",
+		expect(await fs.readFile(filePath, "utf-8")).toBe(
+			"Saved where git refuses\n",
 		);
 	});
 

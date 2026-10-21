@@ -231,8 +231,10 @@ describe("GET /api/git/status (not a git repo)", () => {
 
 	beforeAll(async () => {
 		reposRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rift-git-norepo-"));
-		// Create a non-git directory as the "repo"
-		await fs.mkdir(path.join(reposRoot, "not-a-repo"));
+		// A .git directory that is not a repository, which git refuses
+		await fs.mkdir(path.join(reposRoot, "not-a-repo", ".git"), {
+			recursive: true,
+		});
 		app = createApp(makeConfig(reposRoot));
 	});
 
@@ -2087,7 +2089,8 @@ describe("POST /api/git/stage (not a git repo)", () => {
 	beforeAll(async () => {
 		reposRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rift-git-stagenr-"));
 		const repoDir = path.join(reposRoot, "not-a-repo");
-		await fs.mkdir(repoDir);
+		// A .git directory that is not a repository, which git refuses
+		await fs.mkdir(path.join(repoDir, ".git"), { recursive: true });
 		await fs.writeFile(path.join(repoDir, "file.txt"), "content");
 		app = createApp(makeConfig(reposRoot));
 	});
@@ -2113,7 +2116,8 @@ describe("GET /api/git/diff (not a git repo)", () => {
 	beforeAll(async () => {
 		reposRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rift-git-diffnr-"));
 		const repoDir = path.join(reposRoot, "not-a-repo");
-		await fs.mkdir(repoDir);
+		// A .git directory that is not a repository, which git refuses
+		await fs.mkdir(path.join(repoDir, ".git"), { recursive: true });
 		await fs.writeFile(path.join(repoDir, "file.txt"), "content");
 		app = createApp(makeConfig(reposRoot));
 	});

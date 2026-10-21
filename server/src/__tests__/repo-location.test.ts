@@ -174,45 +174,39 @@ describe("finding a repository's top level", () => {
 			path.join(reposRoot, "normal"),
 		);
 		expect(started).toHaveLength(2);
-
-		const diff = await supertest(app).get(
-			"/api/git/diff?repo=root/normal/sub&path=a.txt",
-		);
-		expect(diff.status).toBe(200);
-		expect(diff.body.diff).toContain("+three");
-
-		const status = await supertest(app).get(
-			"/api/git/status?repo=root/normal/sub",
-		);
-		expect(status.status).toBe(200);
-		expect(status.body.files).toEqual([
-			{ path: "a.txt", status: "modified", staged: false },
-			{ path: "sub/c.txt", status: "untracked", staged: false },
-		]);
 	});
 
 	test("a directory with no .git is not a repository", async () => {
 		expect(await locateRepo(path.join(reposRoot, "plain"))).toBeNull();
-		for (const url of [
-			"/api/git/status?repo=root/plain",
-			"/api/git/log?repo=root/plain",
-			"/api/git/diff?repo=root/plain&path=b.txt",
-			"/api/git/base-content?repo=root/plain&path=b.txt",
-			"/api/git/commit/abcdef1?repo=root/plain",
-			"/api/git/commit/abcdef1/diff?repo=root/plain&path=b.txt",
-		]) {
-			const res = await supertest(app).get(url);
-			expect(res.status).toBe(400);
-			expect(res.body.error.code).toBe("NOT_GIT_REPO");
-		}
-		for (const action of ["stage", "unstage", "commit"]) {
-			const res = await supertest(app)
-				.post(`/api/git/${action}?repo=root/plain`)
-				.send({ path: "b.txt", message: "m" });
-			expect(res.status).toBe(400);
-			expect(res.body.error.code).toBe("NOT_GIT_REPO");
-		}
 	});
+
+	for (const name of ["plain", "normal/sub"]) {
+		test(`a name that is not one of a root's repositories (${name}) is not found, without starting git`, async () => {
+			for (const url of [
+				"status",
+				"log",
+				"diff",
+				"base-content",
+				"open",
+				"commit/abcdef1",
+				"commit/abcdef1/diff",
+			]) {
+				const res = await supertest(app).get(
+					`/api/git/${url}?repo=root/${name}&path=b.txt`,
+				);
+				expect(res.status).toBe(404);
+				expect(res.body.error.code).toBe("NOT_FOUND");
+			}
+			for (const action of ["stage", "unstage", "commit"]) {
+				const res = await supertest(app)
+					.post(`/api/git/${action}?repo=root/${name}`)
+					.send({ path: "b.txt", message: "m" });
+				expect(res.status).toBe(404);
+				expect(res.body.error.code).toBe("NOT_FOUND");
+			}
+			expect(started).toEqual([]);
+		});
+	}
 
 	for (const name of ["dangling", "corrupt"]) {
 		test(`a .git that git refuses (${name}) answers NOT_GIT_REPO, not GIT_ERROR`, async () => {

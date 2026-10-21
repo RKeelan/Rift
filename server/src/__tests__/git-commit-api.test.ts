@@ -231,8 +231,9 @@ describe("POST /api/git/commit", () => {
 		expect(git("rev-parse HEAD").trim()).toBe(res.body.commit);
 	});
 
-	test("refuses outside a git repository", async () => {
-		await fs.mkdir(repoDir);
+	test("refuses in a repository git refuses", async () => {
+		// A .git directory that is not a repository, which git refuses
+		await fs.mkdir(path.join(repoDir, ".git"), { recursive: true });
 
 		const res = await commit("Change a");
 

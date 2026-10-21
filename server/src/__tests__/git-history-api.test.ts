@@ -123,7 +123,10 @@ describe("GET /api/git/log (not a git repo)", () => {
 
 	beforeAll(async () => {
 		reposRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rift-log-norepo-"));
-		await fs.mkdir(path.join(reposRoot, "not-a-repo"));
+		// A .git directory that is not a repository, which git refuses
+		await fs.mkdir(path.join(reposRoot, "not-a-repo", ".git"), {
+			recursive: true,
+		});
 		app = createApp(makeConfig(reposRoot));
 	});
 
@@ -274,7 +277,10 @@ describe("GET /api/git/commit/:hash (not a git repo)", () => {
 
 	beforeAll(async () => {
 		reposRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rift-commit-norepo-"));
-		await fs.mkdir(path.join(reposRoot, "not-a-repo"));
+		// A .git directory that is not a repository, which git refuses
+		await fs.mkdir(path.join(reposRoot, "not-a-repo", ".git"), {
+			recursive: true,
+		});
 		app = createApp(makeConfig(reposRoot));
 	});
 
@@ -415,7 +421,10 @@ describe("GET /api/git/commit/:hash/diff (not a git repo)", () => {
 		reposRoot = await fs.mkdtemp(
 			path.join(os.tmpdir(), "rift-commitdiff-norepo-"),
 		);
-		await fs.mkdir(path.join(reposRoot, "not-a-repo"));
+		// A .git directory that is not a repository, which git refuses
+		await fs.mkdir(path.join(reposRoot, "not-a-repo", ".git"), {
+			recursive: true,
+		});
 		app = createApp(makeConfig(reposRoot));
 	});
 

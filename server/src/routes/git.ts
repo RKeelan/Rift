@@ -109,8 +109,8 @@ async function answeredRefusedRepo(
 }
 
 // Finds the directory the request names, answering the request itself, and
-// returning null, when it cannot: the name is missing or forbidden, or no
-// such directory exists.
+// returning null, when it cannot: the name is missing or forbidden, or names
+// none of a root's repositories.
 async function resolveRepoDir(
 	roots: RepoRoot[],
 	req: Request,

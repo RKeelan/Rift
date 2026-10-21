@@ -65,8 +65,11 @@ describe("GET /api/git/open", () => {
 		await write("large.txt", "y".repeat(1024 * 1024 + 1));
 		await write("image.bin", Buffer.from("text\x00changed"));
 
-		await fs.mkdir(path.join(reposRoot, "plain"));
-		await fs.writeFile(path.join(reposRoot, "plain", "notes.txt"), "plain\n");
+		// A .git directory that is not a repository, which git refuses
+		await fs.mkdir(path.join(reposRoot, "refused", ".git"), {
+			recursive: true,
+		});
+		await fs.writeFile(path.join(reposRoot, "refused", "notes.txt"), "notes\n");
 
 		app = createApp({
 			port: 3000,
@@ -211,11 +214,11 @@ describe("GET /api/git/open", () => {
 		expect(res.body.index.error.code).toBe("BINARY_FILE");
 	});
 
-	test("reads a file outside any repository, and answers each git part NOT_GIT_REPO", async () => {
-		const res = await open("plain", "notes.txt", `&parts=${ALL_PARTS}`);
+	test("reads a file in a repository git refuses, and answers each git part NOT_GIT_REPO", async () => {
+		const res = await open("refused", "notes.txt", `&parts=${ALL_PARTS}`);
 		expect(res.status).toBe(200);
-		expect(res.body).toEqual(await separately("plain", "notes.txt"));
-		expect(res.body.file.content).toBe("plain\n");
+		expect(res.body).toEqual(await separately("refused", "notes.txt"));
+		expect(res.body.file.content).toBe("notes\n");
 		for (const part of ["unstagedDiff", "stagedDiff", "index", "head"]) {
 			expect(res.body[part]).toEqual({
 				status: 400,
@@ -264,7 +267,7 @@ describe("GET /api/git/open", () => {
 		expect(missingPath.status).toBe(400);
 		expect(missingPath.body.error.code).toBe("MISSING_PATH");
 
-		const traversal = await open("repo", "../plain/notes.txt");
+		const traversal = await open("repo", "../refused/notes.txt");
 		expect(traversal.status).toBe(403);
 		expect(traversal.body.error.code).toBe("PATH_FORBIDDEN");
 
