@@ -34,13 +34,15 @@ REPOS_ROOT=/path/to/repos bun run dev
 
 ### Multiple roots
 
-`REPOS_ROOT` accepts several directories separated by the platform path delimiter (`;` on Windows, `:` elsewhere):
+`REPOS_ROOT` accepts several directories separated by the platform path delimiter (`;` on Windows, `:` elsewhere). An entry written `Label=path` gives its root that label:
 
 ```powershell
-$env:REPOS_ROOT = "C:\Users\you\Src\you;C:\Users\you\OneDrive\Notes"
+$env:REPOS_ROOT = "C:\Users\you\Src\you;C:\Users\you\OneDrive\Notes;Home=C:\Users\you"
 ```
 
-Each root is named after its final path segment, and that label qualifies every repo name the API returns — `you/Rift`, `Notes/Journal`. Roots whose last segment collides grow leftward until the labels differ. A drive root such as `O:\` is named after its letter (`O`), and the POSIX root `/` is named `root`. A repo name always resolves against the single root it names, so one root can never reach into another.
+An entry is a label and a path only when the text before its first `=` contains no `/`, `\` or `:`, so `C:\a=b` and `/a=b` are read as paths. Rift refuses to start if an entry's label or path is empty, if a label contains `..`, or if two entries give the same label.
+
+Each root's label qualifies every repo name the API returns—`you/Rift`, `Notes/Journal`, `Home/dotfiles`—and the client keeps the selected repo, drafts and collapsed groups under it. A root given a label keeps it. Any other root is named after its final path segment, and one whose label would equal another root's grows leftward until the labels differ, so adding a root can rename another: without `Home=`, the first root above would become `Src-you`. A drive root such as `O:\` is named after its letter (`O`), and the POSIX root `/` is named `root`. A repo name always resolves against the single root it names, so one root can never reach into another.
 
 Rift lists and serves only the repositories that are immediate children of a root: directories, or links to directories, with a `.git` of their own. A request naming anything else under a root, such as a folder without a `.git` or a subdirectory of a repository, finds nothing, so a root can be a directory that holds other things besides checkouts, such as a home directory, without exposing them. Rift looks no deeper than a root's children, so point each root at the directory that holds the checkouts rather than at a tree containing them; the shallow scan is what keeps large sibling folders, such as photo or archive directories, from being walked on every dashboard load.
 

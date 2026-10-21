@@ -63,14 +63,37 @@ export function inferReposRoot(cwd: string, homeDir: string): string | null {
 	return null;
 }
 
+/** A root to label: its path, or its path and the label it was given. */
+export type RootEntry = string | RepoRoot;
+
 /**
- * Names each root after its final path segment, which is what repo names are
- * qualified with (`Notes/Journal`). Roots whose basenames collide grow leftward
- * one segment at a time until the labels are distinct. A filesystem root has no
- * final segment, so a drive root is named after its letter (`O`) and the POSIX
- * root is named `root`.
+ * Labels each root, which is what repo names are qualified with
+ * (`Notes/Journal`). A root given a label keeps it. Every other root is named
+ * after its final path segment, and one whose label collides with another
+ * root's grows leftward one segment at a time until the labels are distinct. A
+ * filesystem root has no final segment, so a drive root is named after its
+ * letter (`O`) and the POSIX root is named `root`. Two roots given the same
+ * label are refused.
  */
-export function labelRoots(rootPaths: string[]): RepoRoot[] {
+export function labelRoots(entries: RootEntry[]): RepoRoot[] {
+	const rootPaths = entries.map((entry) =>
+		typeof entry === "string" ? entry : entry.path,
+	);
+	const given = entries.map((entry) =>
+		typeof entry === "string" ? null : entry.label,
+	);
+	const givenLabels = new Set<string>();
+	for (const label of given) {
+		if (label === null) continue;
+		if (givenLabels.has(label)) {
+			throw new Error(
+				`REPOS_ROOT gives the label "${label}" to more than one root. ` +
+					"Give each root a different label.",
+			);
+		}
+		givenLabels.add(label);
+	}
+
 	const segmentsFor = rootPaths.map((rootPath) => {
 		const segments = path
 			.resolve(rootPath)
@@ -82,13 +105,16 @@ export function labelRoots(rootPaths: string[]): RepoRoot[] {
 	const depths = rootPaths.map(() => 1);
 
 	const labelAt = (index: number): string => {
+		const label = given[index];
+		if (label !== null) return label;
 		const segments = segmentsFor[index];
 		return segments
 			.slice(Math.max(0, segments.length - depths[index]))
 			.join("-");
 	};
 
-	// Grow colliding labels until they separate or run out of segments.
+	// Grow colliding labels until they separate or run out of segments. A given
+	// label never grows, so a collision with one grows only the other roots.
 	for (let pass = 0; pass < 16; pass++) {
 		const counts = new Map<string, number[]>();
 		rootPaths.forEach((_, index) => {
@@ -104,7 +130,10 @@ export function labelRoots(rootPaths: string[]): RepoRoot[] {
 		let grew = false;
 		for (const group of collisions) {
 			for (const index of group) {
-				if (depths[index] < segmentsFor[index].length) {
+				if (
+					given[index] === null &&
+					depths[index] < segmentsFor[index].length
+				) {
 					depths[index] += 1;
 					grew = true;
 				}
@@ -113,11 +142,11 @@ export function labelRoots(rootPaths: string[]): RepoRoot[] {
 		if (!grew) break;
 	}
 
-	const used = new Set<string>();
+	const used = new Set(givenLabels);
 	return rootPaths.map((rootPath, index) => {
 		let label = labelAt(index);
 		// Identical paths (or exhausted segments) still need distinct labels.
-		if (used.has(label)) {
+		if (given[index] === null && used.has(label)) {
 			let suffix = 2;
 			while (used.has(`${label}-${suffix}`)) suffix++;
 			label = `${label}-${suffix}`;
@@ -127,11 +156,43 @@ export function labelRoots(rootPaths: string[]): RepoRoot[] {
 	});
 }
 
-export function parseReposRoot(value: string): string[] {
+/**
+ * Reads one `REPOS_ROOT` entry. It is `Label=path` when the text before its
+ * first `=` contains no path separator or colon, so absolute paths such as
+ * `C:\a=b` and `/a=b` are read as paths. An empty label or path is refused
+ * rather than guessed at, as is a label containing `..`, since no repo name
+ * qualified with it would resolve.
+ */
+function parseRootEntry(entry: string): RootEntry {
+	const equals = entry.indexOf("=");
+	if (equals === -1) return entry;
+	const label = entry.slice(0, equals).trim();
+	if (/[\\/:]/.test(label)) return entry;
+	const rootPath = entry.slice(equals + 1).trim();
+
+	if (!label) {
+		throw new Error(`REPOS_ROOT entry "${entry}" has no label before its "=".`);
+	}
+	if (!rootPath) {
+		throw new Error(`REPOS_ROOT entry "${entry}" has no path after its "=".`);
+	}
+	if (label.includes("..")) {
+		throw new Error(
+			`REPOS_ROOT label "${label}" contains "..", which Rift refuses in repo names.`,
+		);
+	}
+	return { label, path: rootPath };
+}
+
+export function parseReposRoot(
+	value: string,
+	delimiter = path.delimiter,
+): RootEntry[] {
 	return value
-		.split(path.delimiter)
+		.split(delimiter)
 		.map((entry) => entry.trim())
-		.filter((entry) => entry.length > 0);
+		.filter((entry) => entry.length > 0)
+		.map(parseRootEntry);
 }
 
 export function getConfig(): AppConfig {
@@ -139,13 +200,13 @@ export function getConfig(): AppConfig {
 	const configured = process.env.REPOS_ROOT
 		? parseReposRoot(process.env.REPOS_ROOT)
 		: [];
-	const rootPaths = configured.length
+	const entries = configured.length
 		? configured
 		: [inferReposRoot(process.cwd(), homeDir)].filter(
 				(root): root is string => root !== null,
 			);
 
-	if (rootPaths.length === 0) {
+	if (entries.length === 0) {
 		throw new Error(
 			"REPOS_ROOT could not be inferred from the current working directory. " +
 				"Set REPOS_ROOT to the directory that holds your repositories.",
@@ -154,7 +215,7 @@ export function getConfig(): AppConfig {
 
 	return {
 		port: Number(process.env.PORT) || 13000,
-		roots: labelRoots(rootPaths),
+		roots: labelRoots(entries),
 		allowedLogins: parseAllowedLogins(process.env.RIFT_ALLOWED_LOGINS),
 		allowWrites: parseAllowWrites(process.env.RIFT_ALLOW_WRITES),
 	};
