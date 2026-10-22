@@ -157,6 +157,20 @@ export async function findGit(
 const NO_HOOKS = path.join(process.execPath, "no-hooks");
 
 /**
+ * The environment git starts in: `env` without `GIT_DIFF_OPTS`, in any case.
+ * Git for Windows reads the name in any case, and elsewhere an environment
+ * can hold more than one spelling. It is `env` itself when that has no such
+ * variable, so a command copies nothing.
+ */
+function gitEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const isDiffOpts = (name: string) => name.toUpperCase() === "GIT_DIFF_OPTS";
+	if (!Object.keys(env).some(isDiffOpts)) return env;
+	return Object.fromEntries(
+		Object.entries(env).filter(([name]) => !isDiffOpts(name)),
+	);
+}
+
+/**
  * Runs a git command in `cwd`, resolving with its output once it exits, or
  * rejecting with a GitError when it fails. A command fails when it exits with
  * a code other than 0 that `options.accept` does not accept; anything it
@@ -178,6 +192,13 @@ const NO_HOOKS = path.join(process.execPath, "no-hooks");
  * file opens or changes, not on a timer. Commands that change the index
  * still take its lock.
  *
+ * git starts without `GIT_DIFF_OPTS`, whose count of context lines wins over
+ * any `--unified` on the command line. Staging by line cannot use
+ * a diff without context: `git apply` refuses a change from it in the middle
+ * of a file, and puts an inserted line at the end. `GIT_EXTERNAL_DIFF` can
+ * stay, since the diffs staging reads pass `--no-ext-diff`, which turns it
+ * off.
+ *
  * stdout comes back as bytes, for a caller that needs a file's exact
  * content. One that wants text decodes it as UTF-8 (see gitText). A command
  * stopped at `options.maxOutput` is no failure, since the caller stopped it:
@@ -195,7 +216,12 @@ export async function runGit(
 		result = await spawnProcess(
 			binary,
 			["--no-optional-locks", "-c", `core.hooksPath=${NO_HOOKS}`, ...args],
-			{ cwd, env, input: options.input, maxOutput: options.maxOutput },
+			{
+				cwd,
+				env: gitEnvironment(env ?? process.env),
+				input: options.input,
+				maxOutput: options.maxOutput,
+			},
 		);
 	} finally {
 		const time = gitTimes.getStore();

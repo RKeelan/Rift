@@ -432,11 +432,51 @@ function checkDiffBlobs(diff: string, expectedBlobs: string | null): void {
 }
 
 /**
+ * The arguments for `git diff` with `args`, as Rift runs each diff that
+ * staging slices into patches or the editor draws a file's changes from.
+ * Such a diff has to be git's own diff of the file, in git's default form,
+ * whatever the user's settings say. `--no-ext-diff` and `--no-textconv` keep
+ * git from running a configured program in place of its diff, as
+ * `diff.external` and `GIT_EXTERNAL_DIFF` would, or a diff driver's `command`
+ * or `textconv`, which a tracked `.gitattributes` can choose for any file.
+ * The rest override settings that change the text: `color.diff`;
+ * `diff.noprefix` and `diff.mnemonicPrefix`, since a patch's paths need the
+ * `a/` and `b/` that `git apply` strips; `diff.context`, since `git apply`
+ * holds a hunk without context to the start or end of the file, refusing a
+ * change in between and putting an inserted line at the end; and
+ * `diff.suppressBlankEmpty`, which drops the space from an empty context line
+ * and has no flag of its own. `--full-index` puts full blob ids on the
+ * `index` line, by which a caller names the diff its line numbers came from.
+ * runGit keeps `GIT_DIFF_OPTS`, which would override `--unified`, from git.
+ */
+function diffArgs(...args: string[]): string[] {
+	return [
+		"-c",
+		"diff.suppressBlankEmpty=false",
+		"diff",
+		"--no-ext-diff",
+		"--no-textconv",
+		"--no-color",
+		"--src-prefix=a/",
+		"--dst-prefix=b/",
+		"--unified=3",
+		"--full-index",
+		...args,
+	];
+}
+
+/**
+ * The arguments for a tracked file's diff: the working tree's against the
+ * index, or with `staged` the index's against HEAD.
+ */
+function trackedDiffArgs(relativePath: string, staged: boolean): string[] {
+	return diffArgs(...(staged ? ["--cached"] : []), "--", relativePath);
+}
+
+/**
  * An untracked file's diff against nothing, which is the diff it would have
  * once added: a new-file patch of its lines, put through the clean filters
- * and line-ending conversion that `git add` applies. The flags keep the
- * user's diff settings, such as a textconv driver, an external diff, colour,
- * or other prefixes, from changing the text that staging slices.
+ * and line-ending conversion that `git add` applies.
  */
 async function untrackedDiff(
 	toplevel: string,
@@ -447,19 +487,7 @@ async function untrackedDiff(
 	// missing file. So exit 1 is a failure only when it comes without a diff.
 	return gitText(
 		toplevel,
-		[
-			"diff",
-			"--no-index",
-			"--full-index",
-			"--no-textconv",
-			"--no-ext-diff",
-			"--no-color",
-			"--src-prefix=a/",
-			"--dst-prefix=b/",
-			"--",
-			"/dev/null",
-			toGitPath(relativePath),
-		],
+		diffArgs("--no-index", "--", "/dev/null", toGitPath(relativePath)),
 		{
 			accept: ({ exitCode, stdout }) => exitCode === 1 && stdout.length > 0,
 		},
@@ -664,7 +692,7 @@ export async function readWorkingTreeChange(
 	const readUnstagedDiff = (untracked: boolean) =>
 		untracked
 			? readUntrackedDiff(toplevel, relativePath)
-			: readDiff(toplevel, ["diff", "--full-index", "--", relativePath]);
+			: readDiff(toplevel, trackedDiffArgs(relativePath, false));
 	const [status, expectedDiff] = await Promise.all([
 		gitStatus(toplevel),
 		readUnstagedDiff(expectUntracked),
@@ -694,13 +722,7 @@ async function readChangeContext(
 	const gitPath = toGitPath(relativePath);
 	const [{ files, unstagedDiff }, stagedDiff, index, head] = await Promise.all([
 		readWorkingTreeChange(toplevel, relativePath),
-		readDiff(toplevel, [
-			"diff",
-			"--cached",
-			"--full-index",
-			"--",
-			relativePath,
-		]),
+		readDiff(toplevel, trackedDiffArgs(relativePath, true)),
 		readCopy(toplevel, gitPath, false),
 		withHead ? readCopy(toplevel, gitPath, true) : undefined,
 	]);
@@ -788,15 +810,8 @@ async function readOpenGitParts(
 		unstagedDiff: () =>
 			untracked
 				? readUntrackedDiff(toplevel, relativePath)
-				: readDiff(toplevel, ["diff", "--full-index", "--", relativePath]),
-		stagedDiff: () =>
-			readDiff(toplevel, [
-				"diff",
-				"--cached",
-				"--full-index",
-				"--",
-				relativePath,
-			]),
+				: readDiff(toplevel, trackedDiffArgs(relativePath, false)),
+		stagedDiff: () => readDiff(toplevel, trackedDiffArgs(relativePath, true)),
 		index: () => readCopy(toplevel, gitPath, false),
 		head: () => readCopy(toplevel, gitPath, true),
 	};
@@ -811,13 +826,36 @@ async function readOpenGitParts(
 	return answers;
 }
 
+// Applies a patch to the index, or with `reverse` takes it out, sending it to
+// git on stdin. `--whitespace=nowarn` overrides `apply.whitespace`, which
+// could refuse a line with trailing whitespace, or stage it with the
+// whitespace stripped.
+async function applyToIndex(
+	toplevel: string,
+	patch: string,
+	reverse: boolean,
+): Promise<void> {
+	await runGit(
+		toplevel,
+		[
+			"apply",
+			"--cached",
+			...(reverse ? ["--reverse"] : []),
+			"--recount",
+			"--whitespace=nowarn",
+			"-",
+		],
+		{ input: patch },
+	);
+}
+
 // Stages the selected lines of a change by rebuilding a partial patch from the
 // diff the caller read and applying it to the index. A no-op when the
 // selection covers no change, so the caller can still return the current
 // status. The diff it slices is the same output it checks against
 // expectedBlobs, so the patch holds exactly the lines the caller picked. A new
 // file's patch also creates the file, so its diff has to describe the file
-// exactly. The patch goes to git on stdin.
+// exactly.
 async function applyPartialStage(
 	toplevel: string,
 	diff: string,
@@ -832,9 +870,7 @@ async function applyPartialStage(
 	const patch = buildPartialPatch(diff, ranges);
 	if (patch === null) return;
 
-	await runGit(toplevel, ["apply", "--cached", "--recount", "-"], {
-		input: patch,
-	});
+	await applyToIndex(toplevel, patch, false);
 }
 
 // Unstages the selected lines of a staged change by rebuilding a partial patch
@@ -847,20 +883,12 @@ async function applyPartialUnstage(
 	ranges: LineRange[],
 	expectedBlobs: string | null,
 ): Promise<void> {
-	const diff = await gitText(toplevel, [
-		"diff",
-		"--cached",
-		"--full-index",
-		"--",
-		relativePath,
-	]);
+	const diff = await gitText(toplevel, trackedDiffArgs(relativePath, true));
 	checkDiffBlobs(diff, expectedBlobs);
 	const patch = buildPartialPatch(diff, ranges, true);
 	if (patch === null) return;
 
-	await runGit(toplevel, ["apply", "--cached", "--reverse", "--recount", "-"], {
-		input: patch,
-	});
+	await applyToIndex(toplevel, patch, true);
 }
 
 async function handleStageAction(
@@ -993,7 +1021,7 @@ async function handleStageAction(
 	const stageDiff = () =>
 		untracked === true
 			? untrackedDiff(toplevel, relativePath)
-			: gitText(toplevel, ["diff", "--full-index", "--", relativePath]);
+			: gitText(toplevel, trackedDiffArgs(relativePath, false));
 	try {
 		if (action === "stage") {
 			if (ranges !== null) {
@@ -1031,13 +1059,7 @@ async function handleStageAction(
 				// Checked and then run separately, as staging a whole file is.
 				if (blobs !== null) {
 					checkDiffBlobs(
-						await gitText(toplevel, [
-							"diff",
-							"--cached",
-							"--full-index",
-							"--",
-							relativePath,
-						]),
+						await gitText(toplevel, trackedDiffArgs(relativePath, true)),
 						blobs,
 					);
 				}
@@ -1455,14 +1477,9 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 			res.json(answer);
 			return;
 		}
-		// Full blob ids on the index line let a caller name this diff when it
-		// stages or unstages lines read from it.
-		const diffArgs = staged
-			? ["diff", "--cached", "--full-index", "--", relativePath]
-			: ["diff", "--full-index", "--", relativePath];
 		let diff: string;
 		try {
-			diff = await gitText(toplevel, diffArgs);
+			diff = await gitText(toplevel, trackedDiffArgs(relativePath, staged));
 		} catch (err) {
 			if (await answeredRefusedRepo(repo, res)) return;
 			throw err;

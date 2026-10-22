@@ -706,12 +706,16 @@ describe("PUT /api/files/content (the file's new context)", () => {
 
 	test("answers a save whose diff git cannot read with the changes and git's refusal", async () => {
 		const { execSync } = await import("node:child_process");
-		// An external diff command that fails fails `git diff`, but not the
-		// status.
-		execSync("git config diff.external false", { cwd: gitDir });
+		// A diff driver whose hunk-header pattern is no regular expression fails
+		// `git diff` of the file, but not the status.
+		const attributes = path.join(gitDir, ".git", "info", "attributes");
+		await fs.mkdir(path.dirname(attributes), { recursive: true });
+		await fs.writeFile(attributes, "tracked.txt diff=broken\n");
+		execSync('git config diff.broken.xfuncname "["', { cwd: gitDir });
 
 		const res = await save("tracked.txt", "one\nTWO\nthree\n");
-		execSync("git config --unset diff.external", { cwd: gitDir });
+		await fs.rm(attributes);
+		execSync("git config --unset diff.broken.xfuncname", { cwd: gitDir });
 
 		expect(res.status).toBe(200);
 		expect(res.body.files).toEqual([
