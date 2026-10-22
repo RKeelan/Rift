@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Request, Response } from "express";
 import { Router } from "express";
 import { deletionStagingLine } from "shared";
+import { failureRefusal } from "../failure.js";
 import { gitLog, gitStatus, type StatusFile } from "../gitOutput.js";
 import {
 	PATH_FORBIDDEN,
@@ -11,7 +12,7 @@ import {
 	resolveRepoInRoots,
 	resolveSafePath,
 } from "../pathUtils.js";
-import { isRefusedRepo, type LocatedRepo, locateRepo } from "../gitRepo.js";
+import { type LocatedRepo, locateRepo, repoRefusal } from "../gitRepo.js";
 import { gitText, runGit } from "../runGit.js";
 import { type Refusal, readTextFile } from "../textFile.js";
 
@@ -92,20 +93,40 @@ const NOT_GIT_REPO: Refusal = {
 	},
 };
 
+// A repository that the server's user does not own, which git refuses until
+// `safe.directory` names it. git's advice names it by the absolute path that
+// failureRefusal shortens, which would leave a command that names nothing.
+const DUBIOUS_OWNERSHIP: Refusal = {
+	status: 500,
+	error: {
+		code: "DUBIOUS_OWNERSHIP",
+		message:
+			"Git refuses this repository because the server's user does not own it. To trust it, add its directory to safe.directory in git's global configuration on the server.",
+	},
+};
+
 function sendNotGitRepo(res: Response): void {
 	res.status(NOT_GIT_REPO.status).json({ error: NOT_GIT_REPO.error });
 }
 
-// Answers NOT_GIT_REPO when a command failed because git refuses the
-// repository, which `locateRepo` cannot tell from its `.git` alone, and
-// returns whether it did. A command that failed for another reason is left to
-// the caller.
+// What a command answers when it failed because git refuses the repository,
+// which `locateRepo` cannot tell from its `.git` alone, or null when it
+// failed for another reason.
+async function refusedRepo(toplevel: string): Promise<Refusal | null> {
+	const refusal = await repoRefusal(toplevel);
+	if (refusal === null) return null;
+	return refusal === "dubious-ownership" ? DUBIOUS_OWNERSHIP : NOT_GIT_REPO;
+}
+
+// Answers as refusedRepo says, and returns whether it did. A command that
+// failed for another reason is left to the caller.
 async function answeredRefusedRepo(
 	repo: LocatedRepo,
 	res: Response,
 ): Promise<boolean> {
-	if (!(await isRefusedRepo(repo.toplevel))) return false;
-	sendNotGitRepo(res);
+	const refusal = await refusedRepo(repo.toplevel);
+	if (refusal === null) return false;
+	res.status(refusal.status).json({ error: refusal.error });
 	return true;
 }
 
@@ -697,16 +718,14 @@ function validateContextRequest(
  * git's diff, as /api/git/diff answers with it, or, when git fails, the
  * refusal a stage that fails answers with, giving git's message.
  */
-function readDiff(toplevel: string, args: string[]): Promise<DiffAnswer> {
+function readDiff(
+	roots: RepoRoot[],
+	toplevel: string,
+	args: string[],
+): Promise<DiffAnswer> {
 	return gitText(toplevel, args).then(
 		(diff) => diffAnswer(diff, false),
-		(err: unknown) => ({
-			status: 500,
-			error: {
-				code: "GIT_ERROR",
-				message: err instanceof Error ? err.message : "Git command failed",
-			},
-		}),
+		(err: unknown) => failureRefusal("GIT_ERROR", err, toplevel, roots),
 	);
 }
 
@@ -718,6 +737,7 @@ function readDiff(toplevel: string, args: string[]): Promise<DiffAnswer> {
  * once the status shows the guess was wrong.
  */
 export async function readWorkingTreeChange(
+	roots: RepoRoot[],
 	toplevel: string,
 	relativePath: string,
 	expectUntracked = false,
@@ -726,7 +746,7 @@ export async function readWorkingTreeChange(
 	const readUnstagedDiff = (untracked: boolean) =>
 		untracked
 			? readUntrackedDiff(toplevel, relativePath)
-			: readDiff(toplevel, trackedDiffArgs(relativePath, false));
+			: readDiff(roots, toplevel, trackedDiffArgs(relativePath, false));
 	const [status, expectedDiff] = await Promise.all([
 		gitStatus(toplevel),
 		readUnstagedDiff(expectUntracked),
@@ -749,14 +769,15 @@ export async function readWorkingTreeChange(
  * is, with git's message.
  */
 async function readChangeContext(
+	roots: RepoRoot[],
 	toplevel: string,
 	relativePath: string,
 	withHead: boolean,
 ): Promise<{ files: StatusEntry[]; context: FileContext }> {
 	const gitPath = toGitPath(relativePath);
 	const [{ files, unstagedDiff }, stagedDiff, index, head] = await Promise.all([
-		readWorkingTreeChange(toplevel, relativePath),
-		readDiff(toplevel, trackedDiffArgs(relativePath, true)),
+		readWorkingTreeChange(roots, toplevel, relativePath),
+		readDiff(roots, toplevel, trackedDiffArgs(relativePath, true)),
 		readCopy(toplevel, gitPath, false),
 		withHead ? readCopy(toplevel, gitPath, true) : undefined,
 	]);
@@ -819,9 +840,10 @@ function validateOpenParts(value: unknown): Set<OpenPart> | null {
  * endpoint that reads it alone answers. Outside a repository each answers
  * NOT_GIT_REPO. In a repository git refuses, every git command fails, so the
  * parts are put down to that only when every one has failed as they then
- * would, and each answers NOT_GIT_REPO then too.
+ * would, and each answers as the endpoints do for that repository then too.
  */
 async function readOpenGitParts(
+	roots: RepoRoot[],
 	dir: string,
 	filePath: string,
 	resolved: string,
@@ -844,8 +866,9 @@ async function readOpenGitParts(
 		unstagedDiff: () =>
 			untracked
 				? readUntrackedDiff(toplevel, relativePath)
-				: readDiff(toplevel, trackedDiffArgs(relativePath, false)),
-		stagedDiff: () => readDiff(toplevel, trackedDiffArgs(relativePath, true)),
+				: readDiff(roots, toplevel, trackedDiffArgs(relativePath, false)),
+		stagedDiff: () =>
+			readDiff(roots, toplevel, trackedDiffArgs(relativePath, true)),
 		index: () => readCopy(toplevel, gitPath, false),
 		head: () => readCopy(toplevel, gitPath, true),
 	};
@@ -854,10 +877,8 @@ async function readOpenGitParts(
 		(answer) =>
 			"error" in answer && (answer.status === 404 || answer.status === 500),
 	);
-	if (failedAsRefused && (await isRefusedRepo(toplevel))) {
-		return parts.map(() => NOT_GIT_REPO);
-	}
-	return answers;
+	const refusal = failedAsRefused ? await refusedRepo(toplevel) : null;
+	return refusal === null ? answers : parts.map(() => refusal);
 }
 
 // Applies a patch to the index, or with `reverse` takes it out, sending it to
@@ -1124,18 +1145,19 @@ async function handleStageAction(
 			return;
 		}
 		if (await answeredRefusedRepo(repo, res)) return;
-		res.status(500).json({
-			error: {
-				code: "GIT_ERROR",
-				message: err instanceof Error ? err.message : "Git command failed",
-			},
-		});
+		const failure = await failureRefusal("GIT_ERROR", err, toplevel, roots);
+		res.status(failure.status).json({ error: failure.error });
 		return;
 	}
 
 	res.json(
 		contextRequest.context
-			? await readChangeContext(toplevel, relativePath, contextRequest.head)
+			? await readChangeContext(
+					roots,
+					toplevel,
+					relativePath,
+					contextRequest.head,
+				)
 			: { files: buildStatusEntries(await gitStatus(toplevel)) },
 	);
 }
@@ -1249,12 +1271,8 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 			commit = (await gitText(toplevel, ["rev-parse", "HEAD"])).trim();
 		} catch (err) {
 			// A locked index or a missing identity reads best in git's own words.
-			res.status(500).json({
-				error: {
-					code: "GIT_ERROR",
-					message: err instanceof Error ? err.message : "Git command failed",
-				},
-			});
+			const failure = await failureRefusal("GIT_ERROR", err, toplevel, roots);
+			res.status(failure.status).json({ error: failure.error });
 			return;
 		}
 
@@ -1582,6 +1600,7 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 					)
 				: undefined,
 			readOpenGitParts(
+				roots,
 				dir,
 				filePath,
 				resolved,

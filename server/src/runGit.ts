@@ -50,21 +50,30 @@ export interface GitOptions {
 
 /**
  * A git command that failed. Its message is git's own, from stderr, or from
- * stdout when git said nothing on stderr.
+ * stdout when git said nothing on stderr, and names the command when git
+ * said nothing at all.
  */
 export class GitError extends Error {
+	readonly args: readonly string[];
 	readonly exitCode: number;
 	readonly stderr: string;
+	/**
+	 * What git said about the failure, as the message gives it, or empty when
+	 * git said nothing. Unlike the message, it never holds the command.
+	 */
+	readonly output: string;
 
 	constructor(args: readonly string[], result: GitResult) {
+		const output =
+			result.stderr.trim() || result.stdout.toString("utf8").trim();
 		super(
-			result.stderr.trim() ||
-				result.stdout.toString("utf8").trim() ||
-				`git ${args.join(" ")} exited with code ${result.exitCode}`,
+			output || `git ${args.join(" ")} exited with code ${result.exitCode}`,
 		);
 		this.name = "GitError";
+		this.args = args;
 		this.exitCode = result.exitCode;
 		this.stderr = result.stderr;
+		this.output = output;
 	}
 }
 

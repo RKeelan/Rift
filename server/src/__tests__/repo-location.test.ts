@@ -14,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import supertest from "supertest";
 import { createApp } from "../app.js";
-import { isRefusedRepo, locateRepo } from "../gitRepo.js";
+import { locateRepo, repoRefusal } from "../gitRepo.js";
 import { gitCommand } from "../runGit.js";
 
 // The git commands the server starts, as the arguments after the options Rift
@@ -215,7 +215,9 @@ describe("finding a repository's top level", () => {
 
 	for (const name of ["dangling", "corrupt"]) {
 		test(`a .git that git refuses (${name}) answers NOT_GIT_REPO, not GIT_ERROR`, async () => {
-			expect(await isRefusedRepo(path.join(reposRoot, name))).toBe(true);
+			expect(await repoRefusal(path.join(reposRoot, name))).toBe(
+				"not-a-repository",
+			);
 			for (const url of [
 				"status",
 				"log",

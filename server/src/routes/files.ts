@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Request, Response } from "express";
 import { Router } from "express";
+import { failureRefusal } from "../failure.js";
 import { locateRepo } from "../gitRepo.js";
 import {
 	isDotGit,
@@ -115,6 +116,7 @@ export const SAVE_CONTEXT_TIMEOUT_MS = 1000;
  * not ask.
  */
 async function readSaveContext(
+	roots: RepoRoot[],
 	workingDir: string,
 	resolved: string,
 	expectUntracked: boolean,
@@ -126,6 +128,7 @@ async function readSaveContext(
 		const repo = await locateRepo(workingDir);
 		if (!repo) return null;
 		const { files, unstagedDiff } = await readWorkingTreeChange(
+			roots,
 			repo.toplevel,
 			path.relative(repo.toplevel, resolved),
 			expectUntracked,
@@ -318,7 +321,8 @@ export function fileRoutes(roots: RepoRoot[]): Router {
 	// repository, or one whose status git cannot read within a second, answers
 	// with mtimeMs alone, as one without `context` does. Responds 400
 	// INVALID_CONTEXT when `context` is not an object, with untracked a
-	// boolean if given.
+	// boolean if given, and 500 WRITE_FAILED, with the file system's reason,
+	// when the file cannot be written.
 	router.put("/content", async (req, res) => {
 		const workingDir = await requireRepo(roots, req, res);
 		if (!workingDir) return;
@@ -414,12 +418,31 @@ export function fileRoutes(roots: RepoRoot[]): Router {
 				? `\uFEFF${content}`
 				: content;
 
-		await fs.writeFile(resolved, toWrite, "utf-8");
+		try {
+			await fs.writeFile(resolved, toWrite, "utf-8");
+		} catch (err) {
+			// A read-only file, or one that another program holds open while
+			// letting others read it but not write to it, reads best in the file
+			// system's words.
+			const failure = await failureRefusal(
+				"WRITE_FAILED",
+				err,
+				workingDir,
+				roots,
+			);
+			res.status(failure.status).json({ error: failure.error });
+			return;
+		}
 		const [updatedStat, saveContext] = await Promise.all([
 			fs.stat(resolved),
 			context === undefined
 				? null
-				: readSaveContext(workingDir, resolved, context.untracked === true),
+				: readSaveContext(
+						roots,
+						workingDir,
+						resolved,
+						context.untracked === true,
+					),
 		]);
 		res.json({ mtimeMs: updatedStat.mtimeMs, ...saveContext });
 	});

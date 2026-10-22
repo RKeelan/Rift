@@ -22,7 +22,7 @@ export interface LocatedRepo {
  *
  * A `.git` that git would refuse, as when it points at a directory that is
  * gone, is found here all the same. A command run in it fails, and
- * `isRefusedRepo` then says whether git's refusal is why.
+ * `repoRefusal` then says whether git's refusal is why.
  */
 export async function locateRepo(dir: string): Promise<LocatedRepo | null> {
 	const dotGit = await fs.stat(path.join(dir, ".git")).catch(() => null);
@@ -61,16 +61,30 @@ export async function inWorkTree(dir: string): Promise<boolean> {
 	}
 }
 
+// The command git gives, on a line of its own, in its refusal of a repository
+// that the server's user does not own, which every translation of the
+// message leaves as it is.
+const DUBIOUS_OWNERSHIP = /^\s*git config --global --add safe\.directory /m;
+
 /**
- * Whether git refuses to treat a directory as a repository, which a command
- * run there in the repository `locateRepo` found by its `.git` says by
- * failing. A failure that has another cause, such as a missing commit, leaves
- * this false, so the caller keeps its own answer for it.
+ * Why git refuses to treat a directory as a repository, which a command run
+ * there in the repository `locateRepo` found by its `.git` says by failing:
+ * "not-a-repository" when git takes it for none, and "dubious-ownership" when
+ * the server's user does not own it and `safe.directory` does not name it.
+ * A failure that has another cause, such as a missing commit, leaves this
+ * null, so the caller keeps its own answer for it. A dubious-ownership
+ * refusal is logged whole, since git's advice names the directory to trust.
  */
-export async function isRefusedRepo(dir: string): Promise<boolean> {
+export async function repoRefusal(
+	dir: string,
+): Promise<"not-a-repository" | "dubious-ownership" | null> {
 	try {
-		return !(await inWorkTree(dir));
-	} catch {
-		return false;
+		return (await inWorkTree(dir)) ? null : "not-a-repository";
+	} catch (err) {
+		if (!(err instanceof GitError && DUBIOUS_OWNERSHIP.test(err.output))) {
+			return null;
+		}
+		console.warn(`Git refuses ${dir}: ${err.output.trim()}`);
+		return "dubious-ownership";
 	}
 }
