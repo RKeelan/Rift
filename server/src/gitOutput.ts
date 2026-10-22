@@ -81,10 +81,26 @@ export function parseLog(output: string): LogEntry[] {
 /**
  * The commits `git log` lists with the arguments given, such as a count or
  * a revision. Fails as git does, as on a branch with no commits yet.
+ * `--no-show-signature` overrides `log.showSignature`, which would check
+ * each signed commit's signature with `gpg.program`, `gpg.ssh.program` or
+ * `gpg.x509.program` and print the result ahead of its hash, and
+ * `--encoding=UTF-8` overrides `i18n.logOutputEncoding` and the
+ * `i18n.commitEncoding` it falls back to, since the output is read as UTF-8.
+ * LOG_FORMAT names each field outright and colours none, so `format.pretty`,
+ * `log.abbrevCommit`, `log.decorate` and `color.ui` leave it as it is.
  */
 export async function gitLog(
 	cwd: string,
 	args: readonly string[],
 ): Promise<LogEntry[]> {
-	return parseLog(await gitText(cwd, ["log", "-z", LOG_FORMAT, ...args]));
+	return parseLog(
+		await gitText(cwd, [
+			"log",
+			"-z",
+			"--no-show-signature",
+			"--encoding=UTF-8",
+			LOG_FORMAT,
+			...args,
+		]),
+	);
 }

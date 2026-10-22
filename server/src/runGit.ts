@@ -196,7 +196,7 @@ function gitEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * any `--unified` on the command line. Staging by line cannot use
  * a diff without context: `git apply` refuses a change from it in the middle
  * of a file, and puts an inserted line at the end. `GIT_EXTERNAL_DIFF` can
- * stay, since the diffs staging reads pass `--no-ext-diff`, which turns it
+ * stay, since every diff Rift reads passes `--no-ext-diff`, which turns it
  * off.
  *
  * stdout comes back as bytes, for a caller that needs a file's exact

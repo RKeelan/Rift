@@ -120,6 +120,18 @@ describe("POST /api/git/commit", () => {
 		expect(git("log -1 --format=%B").trimEnd()).toBe(message);
 	});
 
+	test("labels a message as the UTF-8 it is, whatever i18n.commitEncoding says", async () => {
+		await initRepo();
+		git("config i18n.commitEncoding ISO-8859-1");
+		await fs.writeFile(path.join(repoDir, "a.txt"), "two\n");
+		git("add a.txt");
+
+		expect((await commit("rift café")).status).toBe(200);
+
+		const log = await supertest(app).get(`/api/git/log?repo=${repoRef}`);
+		expect(log.body.commits[0].subject).toBe("rift café");
+	});
+
 	test("makes a repo's first commit", async () => {
 		await initRepo({ withCommit: false });
 		await fs.writeFile(path.join(repoDir, "a.txt"), "one\n");

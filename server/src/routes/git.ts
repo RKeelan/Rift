@@ -432,37 +432,48 @@ function checkDiffBlobs(diff: string, expectedBlobs: string | null): void {
 }
 
 /**
- * The arguments for `git diff` with `args`, as Rift runs each diff that
- * staging slices into patches or the editor draws a file's changes from.
- * Such a diff has to be git's own diff of the file, in git's default form,
- * whatever the user's settings say. `--no-ext-diff` and `--no-textconv` keep
- * git from running a configured program in place of its diff, as
+ * The arguments for `git <command>` with `args`, where the command prints
+ * diffs, as Rift runs each diff it reads. `--no-ext-diff` and `--no-textconv`
+ * keep git from running a configured program in place of its diff, as
  * `diff.external` and `GIT_EXTERNAL_DIFF` would, or a diff driver's `command`
  * or `textconv`, which a tracked `.gitattributes` can choose for any file.
- * The rest override settings that change the text: `color.diff`;
- * `diff.noprefix` and `diff.mnemonicPrefix`, since a patch's paths need the
- * `a/` and `b/` that `git apply` strips; `diff.context`, since `git apply`
- * holds a hunk without context to the start or end of the file, refusing a
- * change in between and putting an inserted line at the end; and
- * `diff.suppressBlankEmpty`, which drops the space from an empty context line
- * and has no flag of its own. `--full-index` puts full blob ids on the
- * `index` line, by which a caller names the diff its line numbers came from.
- * runGit keeps `GIT_DIFF_OPTS`, which would override `--unified`, from git.
+ * `--submodule=short` overrides `diff.submodule`, whose `diff` starts another
+ * git to diff a submodule's files, without either option, and whose `log`
+ * lists the submodule's commits in place of its diff. The rest override
+ * settings that change what staging or the History tab's viewer reads in the
+ * text: `color.diff`; `diff.noprefix` and `diff.mnemonicPrefix`, since a
+ * patch's paths need the `a/` and `b/` that `git apply` strips, and the
+ * viewer knows a diff by them; and `diff.suppressBlankEmpty`, which drops the
+ * space from an empty context line and has no flag of its own. Other
+ * settings, such as `diff.algorithm` and `core.quotePath`, still apply.
  */
-function diffArgs(...args: string[]): string[] {
+function plainDiffArgs(command: "diff" | "show", ...args: string[]): string[] {
 	return [
 		"-c",
 		"diff.suppressBlankEmpty=false",
-		"diff",
+		command,
 		"--no-ext-diff",
 		"--no-textconv",
+		"--submodule=short",
 		"--no-color",
 		"--src-prefix=a/",
 		"--dst-prefix=b/",
-		"--unified=3",
-		"--full-index",
 		...args,
 	];
+}
+
+/**
+ * The arguments for `git diff` with `args`, as Rift runs each diff that
+ * staging slices into patches or the editor draws a file's changes from:
+ * plainDiffArgs's, with the context pinned against `diff.context`, since
+ * `git apply` holds a hunk without context to the start or end of the file,
+ * refusing a change in between and putting an inserted line at the end.
+ * `--full-index` puts full blob ids on the `index` line, by which a caller
+ * names the diff its line numbers came from. runGit keeps `GIT_DIFF_OPTS`,
+ * which would override `--unified`, from git.
+ */
+function diffArgs(...args: string[]): string[] {
+	return plainDiffArgs("diff", "--unified=3", "--full-index", ...args);
 }
 
 /**
@@ -471,6 +482,29 @@ function diffArgs(...args: string[]): string[] {
  */
 function trackedDiffArgs(relativePath: string, staged: boolean): string[] {
 	return diffArgs(...(staged ? ["--cached"] : []), "--", relativePath);
+}
+
+/**
+ * The arguments for a commit's diff of one file, as the History tab shows
+ * it: plainDiffArgs's for `git show`. `--no-show-signature` overrides
+ * `log.showSignature`, which would check the commit's signature with
+ * `gpg.program`, `gpg.ssh.program` or `gpg.x509.program` and print the
+ * result ahead of the diff, and `--root` overrides `log.showRoot`, which can
+ * leave a commit with no parent without a diff. `diff.context`,
+ * `diff.interHunkContext`, `diff.algorithm` and `diff.indentHeuristic` stay
+ * the user's, since only a person reads this diff.
+ */
+function commitDiffArgs(hash: string, relativePath: string): string[] {
+	return plainDiffArgs(
+		"show",
+		"--format=",
+		"--no-show-signature",
+		"--root",
+		"-p",
+		hash,
+		"--",
+		relativePath,
+	);
 }
 
 /**
@@ -1201,10 +1235,17 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 		}
 
 		// The message goes to git on stdin, as a patch does, because a command
-		// line has a length limit that a long message can pass.
+		// line has a length limit that a long message can pass. It goes as
+		// UTF-8, so the commit is labelled UTF-8 whatever `i18n.commitEncoding`
+		// names, since History converts a message from the encoding its commit
+		// is labelled with.
 		let commit: string;
 		try {
-			await runGit(toplevel, ["commit", "-F", "-"], { input: message });
+			await runGit(
+				toplevel,
+				["-c", "i18n.commitEncoding=UTF-8", "commit", "-F", "-"],
+				{ input: message },
+			);
 			commit = (await gitText(toplevel, ["rev-parse", "HEAD"])).trim();
 		} catch (err) {
 			// A locked index or a missing identity reads best in git's own words.
@@ -1361,15 +1402,7 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 
 		try {
 			const relativePath = path.relative(toplevel, resolved);
-			// Use git show which handles root commits (no parent) naturally
-			const diff = await gitText(toplevel, [
-				"show",
-				"--format=",
-				"-p",
-				hash,
-				"--",
-				relativePath,
-			]);
+			const diff = await gitText(toplevel, commitDiffArgs(hash, relativePath));
 
 			if (diff.length > MAX_DIFF_SIZE) {
 				res.json({

@@ -357,3 +357,159 @@ describe("staging by line under GIT_DIFF_OPTS", () => {
 		expect(git("show", ":a.txt")).toBe(changed);
 	});
 });
+
+describe("a submodule's diffs under diff.submodule", () => {
+	let scratch: string;
+	let repoDir: string;
+	let subDir: string;
+	let markers: string;
+	let app: ReturnType<typeof createApp>;
+	// The superproject's commit that moves the submodule from `first` to
+	// `second`, and `third`, where the submodule has moved since, unstaged.
+	let moved: string;
+	let first: string;
+	let second: string;
+	let third: string;
+
+	function git(cwd: string, ...args: string[]): string {
+		return execFileSync("git", args, { cwd, encoding: "utf8" });
+	}
+
+	// Commits `text` as the submodule's x.txt, and returns the commit's hash.
+	async function commitInSubmodule(text: string): Promise<string> {
+		await fs.writeFile(path.join(subDir, "x.txt"), text);
+		git(subDir, "add", ".");
+		git(subDir, "commit", "-q", "-m", text);
+		return git(subDir, "rev-parse", "HEAD").trim();
+	}
+
+	// Stages the submodule at `commit` in the superproject.
+	function link(commit: string): void {
+		git(
+			repoDir,
+			"update-index",
+			"--add",
+			"--cacheinfo",
+			`160000,${commit},sub`,
+		);
+	}
+
+	// The submodule's diff as git prints it with its default settings, from
+	// commit `from` to commit `to`, the `index` line naming each as `name`
+	// gives it.
+	function submoduleDiff(
+		from: string,
+		to: string,
+		name: (commit: string) => string,
+	): string {
+		return [
+			"diff --git a/sub b/sub",
+			`index ${name(from)}..${name(to)} 160000`,
+			"--- a/sub",
+			"+++ b/sub",
+			"@@ -1 +1 @@",
+			`-Subproject commit ${from}`,
+			`+Subproject commit ${to}`,
+			"",
+		].join("\n");
+	}
+
+	beforeAll(async () => {
+		scratch = await fs.mkdtemp(path.join(os.tmpdir(), "rift-submodule-"));
+		const reposRoot = path.join(scratch, "repos");
+		repoDir = path.join(reposRoot, repoName);
+		subDir = path.join(repoDir, "sub");
+		markers = path.join(scratch, "markers");
+		await fs.mkdir(subDir, { recursive: true });
+		await fs.mkdir(markers);
+
+		for (const dir of [repoDir, subDir]) {
+			git(dir, "init", "-q");
+			git(dir, "config", "user.email", "you@example.com");
+			git(dir, "config", "user.name", "You");
+			git(dir, "config", "core.autocrlf", "false");
+		}
+		// A tracked file in the submodule gives its x.txt a driver.
+		await fs.writeFile(
+			path.join(subDir, ".gitattributes"),
+			"x.txt diff=converted\n",
+		);
+		first = await commitInSubmodule("one\n");
+		link(first);
+		git(repoDir, "commit", "-q", "-m", "add the submodule");
+		second = await commitInSubmodule("two\n");
+		link(second);
+		git(repoDir, "commit", "-q", "-m", "move the submodule");
+		moved = git(repoDir, "rev-parse", "HEAD").trim();
+		third = await commitInSubmodule("three\n");
+
+		git(
+			subDir,
+			"config",
+			"diff.converted.textconv",
+			`touch "${shellPath(markers)}/textconv"; sed s/^/converted:/`,
+		);
+
+		app = createApp({
+			port: 3000,
+			roots: [{ label: "root", path: reposRoot }],
+			allowedLogins: [],
+			allowWrites: false,
+		});
+	});
+
+	// The check of git run any other way leaves a marker, which the next test
+	// must not find.
+	afterEach(async () => {
+		await fs.rm(markers, { recursive: true, force: true });
+		await fs.mkdir(markers);
+	});
+
+	afterAll(async () => {
+		await fs.rm(scratch, { recursive: true, force: true });
+	});
+
+	// diff.submodule=diff starts another git to diff the submodule's files,
+	// which runs their drivers whatever the first git was told, and =log
+	// lists the submodule's commits in place of the diff. Each form comes with
+	// what git run any other way prints in it.
+	const FORMS = [
+		["diff", "converted:three"],
+		["log", "  > three"],
+	];
+
+	test.each(FORMS)(
+		"History reads the change in git's default form under diff.submodule=%s",
+		async (form) => {
+			git(repoDir, "config", "diff.submodule", form);
+			const res = await supertest(app).get(
+				`/api/git/commit/${moved}/diff?repo=${repoRef}&path=sub`,
+			);
+			expect(res.body).toEqual({
+				diff: submoduleDiff(first, second, (commit) =>
+					git(repoDir, "rev-parse", "--short", commit).trim(),
+				),
+				truncated: false,
+			});
+			expect(await fs.readdir(markers)).toEqual([]);
+		},
+	);
+
+	test.each(FORMS)(
+		"the editor reads the change in git's default form under diff.submodule=%s",
+		async (form, followed) => {
+			git(repoDir, "config", "diff.submodule", form);
+			const res = await supertest(app).get(
+				`/api/git/diff?repo=${repoRef}&path=sub`,
+			);
+			expect(res.body).toEqual({
+				diff: submoduleDiff(second, third, (commit) => commit),
+				truncated: false,
+			});
+			expect(await fs.readdir(markers)).toEqual([]);
+
+			// git run any other way follows the setting.
+			expect(git(repoDir, "diff", "--", "sub")).toContain(followed);
+		},
+	);
+});

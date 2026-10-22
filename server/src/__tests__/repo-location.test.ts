@@ -148,7 +148,7 @@ describe("finding a repository's top level", () => {
 		expect(res.status).toBe(200);
 		expect(res.body.file.content).toBe("one\ntwo\nthree\n");
 		expect(started.sort()).toEqual([
-			"diff --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ --unified=3 --full-index -- a.txt",
+			"diff --no-ext-diff --no-textconv --submodule=short --no-color --src-prefix=a/ --dst-prefix=b/ --unified=3 --full-index -- a.txt",
 			"show :a.txt",
 		]);
 
