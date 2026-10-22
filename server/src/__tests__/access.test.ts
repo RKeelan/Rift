@@ -9,6 +9,7 @@ import type express from "express";
 import supertest from "supertest";
 import {
 	classifyRequest,
+	crossOriginSign,
 	decideAccess,
 	isAllowedHost,
 	isLoopbackHost,
@@ -197,6 +198,83 @@ describe("decideAccess", () => {
 			decideAccess(origin, new Set(parseAllowedLogins(undefined)), HOSTS)
 				.allowed,
 		).toBe(false);
+	});
+});
+
+describe("crossOriginSign", () => {
+	test("passes Sec-Fetch-Site same-origin", () => {
+		expect(
+			crossOriginSign({
+				host: "127.0.0.1:13000",
+				"sec-fetch-site": "same-origin",
+			}),
+		).toBeNull();
+	});
+
+	test.each([
+		"same-site",
+		"cross-site",
+		"none",
+		"Same-Origin",
+		"same-origin, same-origin",
+	])("refuses Sec-Fetch-Site %p", (site) => {
+		expect(
+			crossOriginSign({ host: "127.0.0.1:13000", "sec-fetch-site": site }),
+		).toBe(`sec-fetch-site: ${site}`);
+	});
+
+	test("passes a request with neither Sec-Fetch-Site nor Origin", () => {
+		expect(crossOriginSign({ host: "127.0.0.1:13000" })).toBeNull();
+		expect(crossOriginSign({})).toBeNull();
+	});
+
+	// The Vite dev server's proxy rewrites Host to the API's port and leaves
+	// Origin alone, so Origin is compared only without Sec-Fetch-Site.
+	test("goes by Sec-Fetch-Site over Origin", () => {
+		expect(
+			crossOriginSign({
+				host: "localhost:13000",
+				origin: "http://localhost:5173",
+				"sec-fetch-site": "same-origin",
+			}),
+		).toBeNull();
+		expect(
+			crossOriginSign({
+				host: "127.0.0.1:13000",
+				origin: "http://127.0.0.1:13000",
+				"sec-fetch-site": "same-site",
+			}),
+		).toBe("sec-fetch-site: same-site");
+	});
+
+	test.each([
+		["127.0.0.1:13000", "http://127.0.0.1:13000"],
+		["localhost:8080", "http://localhost:8080"],
+		["[::1]:13000", "http://[::1]:13000"],
+		[TAILNET_HOST, `https://${TAILNET_HOST}`],
+		[`${TAILNET_HOST}:8443`, `https://${TAILNET_HOST}:8443`],
+		["Machine.Example-Tailnet.TS.net", `https://${TAILNET_HOST}`],
+	])("passes Host %s with Origin %s", (host, origin) => {
+		expect(crossOriginSign({ host, origin })).toBeNull();
+	});
+
+	test.each([
+		["127.0.0.1:13000", "http://127.0.0.1:13010"],
+		["127.0.0.1:13000", "http://localhost:13000"],
+		["127.0.0.1:13000", "http://127.0.0.1"],
+		[TAILNET_HOST, "https://other.example-tailnet.ts.net"],
+		[TAILNET_HOST, `https://${TAILNET_HOST}.evil.example`],
+		[TAILNET_HOST, `https://${TAILNET_HOST}:8443`],
+		[TAILNET_HOST, "null"],
+		[TAILNET_HOST, "not a url"],
+	])("refuses Host %s with Origin %p", (host, origin) => {
+		expect(crossOriginSign({ host, origin })).toBe(`origin: ${origin}`);
+	});
+
+	test("refuses an Origin without a Host", () => {
+		expect(crossOriginSign({ origin: "http://127.0.0.1:13000" })).toBe(
+			"origin: http://127.0.0.1:13000",
+		);
 	});
 });
 
@@ -604,6 +682,154 @@ describe("gates in the app", () => {
 			expect(res.body.error.code).toBe("ACCESS_DENIED");
 			expect(git("diff --cached --name-only").trim()).toBe("staged.txt");
 		});
+	});
+
+	describe("cross-origin gate", () => {
+		function stage(headers: Record<string, string>, body: object) {
+			return supertest(appWith({ allowWrites: true }))
+				.post(`/api/git/stage?repo=${repoRef}`)
+				.set(headers)
+				.send(body);
+		}
+
+		function expectRefused(res: supertest.Response) {
+			expect(res.status).toBe(403);
+			expect(res.body.error.code).toBe("CROSS_ORIGIN_WRITE");
+			expect(git("diff --cached --name-only").trim()).toBe("staged.txt");
+		}
+
+		test.each(["cross-site", "same-site", "none"])(
+			"refuses a stage whose Sec-Fetch-Site is %s, and logs it",
+			async (site) => {
+				const warn = spyOn(console, "warn");
+				try {
+					const res = await stage(
+						{ "sec-fetch-site": site },
+						{ path: "notes.txt" },
+					);
+					expectRefused(res);
+					expect(warn).toHaveBeenCalledWith(
+						`Refused POST /api/git/stage?repo=${repoRef}: cross-origin ` +
+							`(sec-fetch-site: ${site})`,
+					);
+				} finally {
+					warn.mockRestore();
+				}
+			},
+		);
+
+		// tailscaled stamps the user's identity on whatever their browser sends
+		// through it, including requests that a page on another site, or on
+		// another machine in the tailnet, makes.
+		test.each(["cross-site", "same-site"])(
+			"refuses a %s write that carries an allowed login",
+			async (site) => {
+				const res = await stage(
+					{
+						...tailnetHeaders("you@example.com"),
+						"sec-fetch-site": site,
+					},
+					{ path: "notes.txt" },
+				);
+				expectRefused(res);
+			},
+		);
+
+		test("refuses a save from another site and leaves the file alone", async () => {
+			const before = await readNotes();
+			const res = await supertest(appWith({ allowWrites: true }))
+				.put(`/api/files/content?repo=${repoRef}&path=notes.txt`)
+				.set("sec-fetch-site", "same-site")
+				.send({ content: "overwritten\n", expectedMtimeMs: before.mtimeMs });
+			expectRefused(res);
+			expect(await readNotes()).toEqual(before);
+		});
+
+		// What a page on another origin can send without a CORS preflight.
+		test("refuses a form post, a text/plain body and an empty POST", async () => {
+			const app = appWith({ allowWrites: true });
+			expectRefused(
+				await supertest(app)
+					.post(`/api/git/stage?repo=${repoRef}`)
+					.set("sec-fetch-site", "cross-site")
+					.type("form")
+					.send({ path: "notes.txt" }),
+			);
+			expectRefused(
+				await supertest(app)
+					.post(`/api/git/commit?repo=${repoRef}`)
+					.set("sec-fetch-site", "cross-site")
+					.type("text/plain")
+					.send('{"message":"forged"}'),
+			);
+			expectRefused(
+				await supertest(app)
+					.post(`/api/git/commit?repo=${repoRef}`)
+					.set("sec-fetch-site", "same-site"),
+			);
+		});
+
+		test.each([
+			["another port", "http://127.0.0.1:13010"],
+			["another host", "http://localhost:13000"],
+			["an opaque origin", "null"],
+		])("refuses a stage without Sec-Fetch-Site from %s", async (_, origin) => {
+			const warn = spyOn(console, "warn");
+			try {
+				const res = await stage(
+					{ host: "127.0.0.1:13000", origin },
+					{ path: "notes.txt" },
+				);
+				expectRefused(res);
+				expect(warn).toHaveBeenCalledWith(
+					expect.stringContaining(`cross-origin (origin: ${origin})`),
+				);
+			} finally {
+				warn.mockRestore();
+			}
+		});
+
+		test("refuses a cross-origin write before the write switch sees it", async () => {
+			const res = await supertest(appWith())
+				.post(`/api/git/stage?repo=${repoRef}`)
+				.set("sec-fetch-site", "cross-site")
+				.send({ path: "notes.txt" });
+			expectRefused(res);
+		});
+
+		// A stage that names no file reaches the endpoint, which refuses it
+		// without touching the index.
+		test.each([
+			["Sec-Fetch-Site same-origin", { "sec-fetch-site": "same-origin" }],
+			["neither Sec-Fetch-Site nor Origin", {}],
+			[
+				"no Sec-Fetch-Site and an Origin that matches Host",
+				{ host: "127.0.0.1:13000", origin: "http://127.0.0.1:13000" },
+			],
+			[
+				"an allowed login from Rift's own page on the tailnet",
+				{
+					...tailnetHeaders("you@example.com"),
+					origin: `https://${TAILNET_HOST}`,
+					"sec-fetch-site": "same-origin",
+				},
+			],
+		])("lets a write with %s through", async (_, headers) => {
+			const res = await stage(headers, {});
+			expect(res.status).toBe(400);
+			expect(res.body.error.code).toBe("MISSING_PATH");
+		});
+
+		test.each(["cross-site", "same-site", "same-origin", "none"])(
+			"serves a read whose Sec-Fetch-Site is %s",
+			async (site) => {
+				const res = await supertest(appWith({ allowWrites: true }))
+					.get(`/api/files/content?repo=${repoRef}&path=notes.txt`)
+					.set("sec-fetch-site", site);
+				expect(res.status).toBe(200);
+				expect(res.text).toBe("one\nTWO\n");
+			},
+		);
 	});
 
 	describe("write switch", () => {

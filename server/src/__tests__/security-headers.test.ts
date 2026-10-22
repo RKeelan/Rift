@@ -112,6 +112,16 @@ describe("security headers", () => {
 		expectSecurityHeaders(response);
 	});
 
+	test("a request refused by the cross-origin gate carries them", async () => {
+		const response = await supertest(appWith({ allowWrites: true }))
+			.put("/api/files/content?repo=root/x&path=a.txt")
+			.set("sec-fetch-site", "cross-site")
+			.send({});
+		expect(response.status).toBe(403);
+		expect(response.body.error.code).toBe("CROSS_ORIGIN_WRITE");
+		expectSecurityHeaders(response);
+	});
+
 	test("Express's own 404 carries them", async () => {
 		const response = await supertest(appWith({ allowWrites: true })).post(
 			"/nothing-here",

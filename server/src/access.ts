@@ -239,6 +239,70 @@ export function identityGate(
 // remembers to list it.
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+/** The host and port an `Origin` names, or null for `null` and the unparseable. */
+function originHost(origin: string): string | null {
+	try {
+		return new URL(origin).host;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Returns what shows that a write did not come from Rift's own origin, such as
+ * `sec-fetch-site: cross-site`, or null when nothing does. A browser sends
+ * `Sec-Fetch-Site` with every request to an HTTPS or loopback address, and no
+ * page can set it. Only `same-origin` passes. `same-site` is no better than
+ * `cross-site`, since `ts.net` is a public suffix and every machine in a
+ * tailnet is same-site with every other, and `none` marks a request the user
+ * started directly, such as by typing an address, which is never a write. A
+ * browser that predates the header, or one reaching Rift over plain HTTP at an
+ * address other than loopback, sends no `Sec-Fetch-Site`, but sends `Origin`
+ * with a cross-origin POST, so without `Sec-Fetch-Site`, the origin's host
+ * and port must match `Host`. A request with neither came from something
+ * other than a browser, such as curl or a script on this machine.
+ */
+export function crossOriginSign(headers: IncomingHttpHeaders): string | null {
+	const site = headerValue(headers["sec-fetch-site"]);
+	if (site !== null) {
+		return site === "same-origin" ? null : `sec-fetch-site: ${site}`;
+	}
+	const origin = headerValue(headers.origin);
+	if (origin === null) return null;
+	const host = headerValue(headers.host);
+	if (host !== null && originHost(origin) === host.toLowerCase()) return null;
+	return `origin: ${origin}`;
+}
+
+/**
+ * Refuses every state-changing request that a browser sent from another origin.
+ * A page on another origin can make the user's browser send a write that needs
+ * no CORS preflight, such as a form post, and tailscaled stamps it with the
+ * user's identity like any other request from their device. So a write must
+ * come from Rift's own origin, or from something other than a browser,
+ * whatever body its endpoint expects.
+ */
+export function crossOriginGate(): RequestHandler {
+	return (req, res, next) => {
+		const sign = READ_METHODS.has(req.method)
+			? null
+			: crossOriginSign(req.headers);
+		if (sign === null) {
+			next();
+			return;
+		}
+		console.warn(
+			`Refused ${req.method} ${req.originalUrl}: cross-origin (${sign})`,
+		);
+		res.status(403).json({
+			error: {
+				code: "CROSS_ORIGIN_WRITE",
+				message: "Rift accepts changes only from its own origin",
+			},
+		});
+	};
+}
+
 /** Refuses every state-changing request unless writes are allowed. */
 export function writeGate(allowWrites: boolean): RequestHandler {
 	return (req, res, next) => {

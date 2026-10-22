@@ -3,6 +3,7 @@ import path from "node:path";
 import express from "express";
 import { SECURITY_HEADERS } from "shared";
 import {
+	crossOriginGate,
 	identityGate,
 	parseAllowedHosts,
 	parseAllowedLogins,
@@ -285,9 +286,10 @@ export function createApp(config: AppConfig): express.Express {
 	app.use(securityHeaders);
 	app.use(serverTiming);
 
-	// Both gates cover the whole app, static files included, and run before any
+	// The gates cover the whole app, static files included, and run before any
 	// body is parsed.
 	app.use(identityGate(config.allowedLogins, config.allowedHosts ?? []));
+	app.use(crossOriginGate());
 	app.use(writeGate(config.allowWrites));
 
 	router.use(express.json({ limit: "1mb" }));
