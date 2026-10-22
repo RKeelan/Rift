@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { SECURITY_HEADERS } from "shared";
 import supertest from "supertest";
@@ -35,6 +35,40 @@ describe("security headers", () => {
 		);
 		expect(SECURITY_HEADERS["X-Content-Type-Options"]).toBe("nosniff");
 		expect(SECURITY_HEADERS["Referrer-Policy"]).toBe("no-referrer");
+	});
+
+	// Pinned whole, so a loosened, added or dropped directive fails here.
+	test("the Content-Security-Policy is pinned", () => {
+		expect(SECURITY_HEADERS["Content-Security-Policy"].split("; ")).toEqual([
+			"default-src 'none'",
+			"script-src 'self'",
+			"style-src 'self'",
+			"style-src-elem 'self' 'unsafe-inline'",
+			"img-src 'self'",
+			"connect-src 'self'",
+			"manifest-src 'self'",
+			"worker-src 'self'",
+			"base-uri 'none'",
+			"form-action 'none'",
+			"object-src 'none'",
+			"frame-ancestors 'none'",
+		]);
+	});
+
+	// The policy refuses inline scripts, style and event handler attributes,
+	// `javascript:` URLs and loads from other origins, so the built page must
+	// carry none. HTML attribute names ignore case, and one may follow a `/`.
+	test.skipIf(!built)("the built page has nothing inline", () => {
+		const html = readFileSync(path.join(clientDist, "index.html"), "utf8");
+		const scripts = html.match(/<script\b[^>]*>/gi) ?? [];
+		expect(scripts.length).toBeGreaterThan(0);
+		for (const script of scripts) expect(script).toMatch(/[\s/]src\s*=/i);
+		expect(html).not.toMatch(/[\s/](style|on[a-z]+)\s*=/i);
+		expect(html).not.toMatch(/javascript:/i);
+		const urls = html.matchAll(/[\s/](?:src|href)\s*=\s*["']?([^"'\s>]+)/gi);
+		for (const [, url] of urls) {
+			expect(url).not.toMatch(/^([a-z][a-z\d+.-]*:|\/\/)/i);
+		}
 	});
 
 	test("an API response carries them", async () => {
