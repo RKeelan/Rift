@@ -227,6 +227,35 @@ export function getConfig(): AppConfig {
 	};
 }
 
+// Headers every response carries, refusals and errors included. No page may
+// frame Rift, so another site cannot load it in a hidden frame and turn a
+// user's taps into stages, commits and saves. Browsers take each response's
+// Content-Type as given rather than guessing from its body, and requests from
+// Rift's pages send no Referer.
+const SECURITY_HEADERS: Record<string, string> = {
+	"Content-Security-Policy": "frame-ancestors 'none'",
+	"Referrer-Policy": "no-referrer",
+	"X-Content-Type-Options": "nosniff",
+	"X-Frame-Options": "DENY",
+};
+
+// Sets the security headers as a response's headers are written rather than
+// when the request arrives, because Express's own 404 and express.static's
+// directory redirects replace Content-Security-Policy with one of their own.
+// It runs before the gates so a refused request carries them too.
+function securityHeaders(
+	_req: express.Request,
+	res: express.Response,
+	next: express.NextFunction,
+) {
+	const writeHead = res.writeHead as (...args: unknown[]) => express.Response;
+	res.writeHead = ((...args: unknown[]) => {
+		if (!res.headersSent) res.set(SECURITY_HEADERS);
+		return writeHead.apply(res, args);
+	}) as typeof res.writeHead;
+	next();
+}
+
 // Adds `Server-Timing: app;dur=<ms>` to every /api response, giving the time
 // from the request's arrival to the moment its headers are written. A request
 // that ran git adds `git;dur=<ms>;desc="<n> processes"`, the time its git
@@ -263,6 +292,8 @@ export function createApp(config: AppConfig): express.Express {
 	const app = express();
 	const router = express.Router();
 
+	app.disable("x-powered-by");
+	app.use(securityHeaders);
 	app.use(serverTiming);
 
 	// Both gates cover the whole app, static files included, and run before any
