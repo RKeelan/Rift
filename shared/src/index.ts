@@ -1,4 +1,5 @@
 export { deletionStagingLine } from "./lineStaging.js";
+export { SECURITY_HEADERS } from "./securityHeaders.js";
 export type {
 	ClientMessage,
 	ServerMessage,

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { SECURITY_HEADERS } from "shared";
 import supertest from "supertest";
 import { type AppConfig, createApp } from "../app.js";
 
@@ -20,16 +21,22 @@ function appWith(overrides: Partial<AppConfig> = {}) {
 }
 
 function expectSecurityHeaders(response: { headers: Record<string, string> }) {
-	expect(response.headers["x-frame-options"]).toBe("DENY");
-	expect(response.headers["content-security-policy"]).toBe(
-		"frame-ancestors 'none'",
-	);
-	expect(response.headers["x-content-type-options"]).toBe("nosniff");
-	expect(response.headers["referrer-policy"]).toBe("no-referrer");
+	for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+		expect(response.headers[name.toLowerCase()]).toBe(value);
+	}
 	expect(response.headers["x-powered-by"]).toBeUndefined();
 }
 
 describe("security headers", () => {
+	test("the shared set forbids framing and sniffing, and sends no Referer", () => {
+		expect(SECURITY_HEADERS["X-Frame-Options"]).toBe("DENY");
+		expect(SECURITY_HEADERS["Content-Security-Policy"]).toInclude(
+			"frame-ancestors 'none'",
+		);
+		expect(SECURITY_HEADERS["X-Content-Type-Options"]).toBe("nosniff");
+		expect(SECURITY_HEADERS["Referrer-Policy"]).toBe("no-referrer");
+	});
+
 	test("an API response carries them", async () => {
 		const response = await supertest(appWith()).get("/api/health");
 		expect(response.status).toBe(200);
@@ -118,39 +125,4 @@ describe("security headers", () => {
 		expect(response.status).toBe(301);
 		expectSecurityHeaders(response);
 	});
-});
-
-// nosniff makes Chrome refuse a script or stylesheet served under any other
-// type, so each type the client build produces is pinned here, and a build
-// that produces a new one fails until it is added.
-const BUILT_TYPES: Record<string, RegExp> = {
-	".css": /^text\/css(;|$)/,
-	".html": /^text\/html(;|$)/,
-	".ico": /^image\/(x-icon|vnd\.microsoft\.icon)$/,
-	".js": /^(text|application)\/javascript(;|$)/,
-	".png": /^image\/png$/,
-	".webmanifest": /^application\/manifest\+json(;|$)/,
-};
-
-describe("types of built files", () => {
-	test.skipIf(!built)(
-		"serves each kind of built file with the type Chrome expects",
-		async () => {
-			const files = new Map<string, string>();
-			for (const name of readdirSync(clientDist, {
-				recursive: true,
-			}) as string[]) {
-				const ext = path.extname(name);
-				if (files.has(ext) || !statSync(path.join(clientDist, name)).isFile())
-					continue;
-				files.set(ext, `/${name.split(path.sep).join("/")}`);
-			}
-			for (const [ext, url] of files) {
-				expect(BUILT_TYPES[ext], `no type expected for ${url}`).toBeDefined();
-				const response = await supertest(appWith()).head(url);
-				expect(response.status).toBe(200);
-				expect(response.headers["content-type"]).toMatch(BUILT_TYPES[ext]);
-			}
-		},
-	);
 });

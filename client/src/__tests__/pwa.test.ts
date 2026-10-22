@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { SECURITY_HEADERS } from "shared";
+import { foldHeadersIntoRevision } from "../pageRevision.ts";
 
 const distDir = resolve(import.meta.dir, "../../dist");
 
@@ -27,6 +30,27 @@ describe("PWA build output", () => {
 
 	test("service worker file is generated in build output", () => {
 		expect(existsSync(resolve(distDir, "sw.js"))).toBe(true);
+	});
+
+	// Workbox revises each file by the MD5 of its content, and the build folds
+	// the server's headers into the page's.
+	test("the page's precache revision covers the server's headers", async () => {
+		const html = readFileSync(resolve(distDir, "index.html"));
+		const sw = readFileSync(resolve(distDir, "sw.js"), "utf-8");
+		const revision = sw.match(
+			/"?url"?:\s*"index\.html",\s*"?revision"?:\s*"([0-9a-f]+)"/,
+		);
+		const { manifest } = await foldHeadersIntoRevision(
+			"index.html",
+			SECURITY_HEADERS,
+		)([
+			{
+				url: "index.html",
+				revision: createHash("md5").update(html).digest("hex"),
+				size: html.length,
+			},
+		]);
+		expect(revision?.[1]).toBe(manifest[0].revision ?? "");
 	});
 
 	// Chrome on Android otherwise shrinks only the visual viewport for the

@@ -89,7 +89,9 @@ The server logs these settings when it starts, and logs each request it refuses.
 
 Rift runs git with hooks turned off, so a commit made in Rift skips any checks a repository's hooks would make. A hook runs as the server's user, and some, such as the pre-commit framework's, run whatever commands a tracked file names; with hooks on, anyone allowed to save a file and commit could run any program on the server.
 
-Every response, refusals and errors included, forbids framing with `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot load Rift in a hidden frame and turn a user's taps into stages, commits and saves. Each also carries `X-Content-Type-Options: nosniff`, so the browser uses the type the server declares rather than guessing one from the body, and `Referrer-Policy: no-referrer`, so requests from Rift's pages send no `Referer`.
+Every response Rift writes, refusals and errors included, forbids framing with `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot load Rift in a hidden frame and turn a user's taps into stages, commits and saves. Each also carries `X-Content-Type-Options: nosniff`, so the browser uses the type the server declares rather than guessing one from the body, and `Referrer-Policy: no-referrer`, so requests from Rift's pages send no `Referer`. Bun itself turns away a few malformed requests, such as `OPTIONS *`, with a bare 400 that Rift never sees.
+
+The headers are defined once, in the `shared` workspace. An installed app's service worker answers each launch with its cached copy of the page, which keeps the headers it was fetched with, so the client's build folds a hash of the headers into that copy's precache revision. A change to the headers therefore changes the worker. Chrome fetches the new worker after the app next opens, or anything else loads the page, a frame included; the worker caches the page afresh, and the page reloads itself onto it a few seconds into that load, which still starts on the old copy.
 
 ### Sub-path deployment
 

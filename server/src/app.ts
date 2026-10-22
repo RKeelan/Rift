@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import express from "express";
+import { SECURITY_HEADERS } from "shared";
 import {
 	identityGate,
 	parseAllowedHosts,
@@ -226,18 +227,6 @@ export function getConfig(): AppConfig {
 		allowWrites: parseAllowWrites(process.env.RIFT_ALLOW_WRITES),
 	};
 }
-
-// Headers every response carries, refusals and errors included. No page may
-// frame Rift, so another site cannot load it in a hidden frame and turn a
-// user's taps into stages, commits and saves. Browsers take each response's
-// Content-Type as given rather than guessing from its body, and requests from
-// Rift's pages send no Referer.
-const SECURITY_HEADERS: Record<string, string> = {
-	"Content-Security-Policy": "frame-ancestors 'none'",
-	"Referrer-Policy": "no-referrer",
-	"X-Content-Type-Options": "nosniff",
-	"X-Frame-Options": "DENY",
-};
 
 // Sets the security headers as a response's headers are written rather than
 // when the request arrives, because Express's own 404 and express.static's

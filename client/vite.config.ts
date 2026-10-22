@@ -2,6 +2,10 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vite";
+// Vite leaves a package imported by its config to Node, which cannot load the
+// shared workspace's source, so the header set is imported by path.
+import { SECURITY_HEADERS } from "../shared/src/securityHeaders.ts";
+import { foldHeadersIntoRevision } from "./src/pageRevision.ts";
 
 // Rift is served under a sub-path so the tailnet host's root stays free for
 // other services. `tailscale serve --set-path` strips the prefix before
@@ -53,6 +57,11 @@ export default defineConfig({
 				// current, and sw-api.js keeps them away from the worker.
 				importScripts: ["sw-api.js"],
 				navigateFallback: `${BASE}index.html`,
+				// Folds the page's headers into its revision, so that a change to
+				// them reaches installed apps.
+				manifestTransforms: [
+					foldHeadersIntoRevision("index.html", SECURITY_HEADERS),
+				],
 			},
 			manifest: {
 				name: "Rift",
