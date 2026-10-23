@@ -70,6 +70,68 @@ describe("DashboardPage", () => {
 		expect(screen.getByText(/REPOS_ROOT/)).not.toBeNull();
 	});
 
+	test("suggests Tailscale when the server cannot be reached", async () => {
+		globalThis.fetch = mock(() =>
+			Promise.reject(new TypeError("Failed to fetch")),
+		) as unknown as typeof fetch;
+
+		renderDashboard();
+
+		await waitFor(() => {
+			expect(screen.getByText("Couldn't reach the Rift server")).not.toBeNull();
+		});
+
+		expect(screen.getByText(/Tailscale/)).not.toBeNull();
+		expect(screen.queryByText(/REPOS_ROOT/)).toBeNull();
+	});
+
+	test("does not blame REPOS_ROOT when the server refuses the request", async () => {
+		globalThis.fetch = mock(() =>
+			Promise.resolve(
+				new Response(
+					JSON.stringify({
+						error: { code: "FORBIDDEN", message: "Forbidden" },
+					}),
+					{ status: 403, headers: { "Content-Type": "application/json" } },
+				),
+			),
+		) as unknown as typeof fetch;
+
+		renderDashboard();
+
+		await waitFor(() => {
+			expect(screen.getByText("Couldn't load repositories")).not.toBeNull();
+		});
+
+		expect(screen.queryByText(/REPOS_ROOT/)).toBeNull();
+		expect(screen.queryByText(/Tailscale/)).toBeNull();
+	});
+
+	test("loads the repositories again from Try again", async () => {
+		let calls = 0;
+		globalThis.fetch = mock(() => {
+			calls += 1;
+			if (calls === 1) return Promise.reject(new TypeError("Failed to fetch"));
+			return Promise.resolve(
+				new Response(
+					JSON.stringify({
+						repos: [{ name: "RKeelan/Rift", path: "/repos/RKeelan/Rift" }],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				),
+			);
+		}) as unknown as typeof fetch;
+
+		renderDashboard();
+
+		fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+		await waitFor(() => {
+			expect(screen.getByText("Rift")).not.toBeNull();
+		});
+		expect(screen.queryByText("Couldn't reach the Rift server")).toBeNull();
+	});
+
 	test("groups repositories under their root", async () => {
 		mockRepos([
 			{ name: "RKeelan/Rift", path: "/repos/RKeelan/Rift" },

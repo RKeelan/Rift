@@ -16,6 +16,10 @@ interface RepoGroup {
 	repos: RepoEntry[];
 }
 
+// "refused" is a response the server sent, whose reason the error banner
+// shows; "unreachable" is no response at all.
+type LoadFailure = "refused" | "unreachable";
+
 const COLLAPSED_ROOTS_KEY = "rift:collapsed-roots";
 const RECENTS_SHOWN = 5;
 
@@ -75,6 +79,7 @@ export function DashboardPage() {
 	const navigate = useNavigate();
 	const [repos, setRepos] = useState<RepoEntry[]>([]);
 	const [loading, setLoading] = useState(true);
+	const [failure, setFailure] = useState<LoadFailure | null>(null);
 	const [collapsedRoots, setCollapsedRoots] = useState<string[]>(() =>
 		readStringArray(COLLAPSED_ROOTS_KEY),
 	);
@@ -82,9 +87,19 @@ export function DashboardPage() {
 
 	const fetchRepos = useCallback(async () => {
 		setLoading(true);
-		const data = await request<{ repos: RepoEntry[] }>("/api/repos");
+		setFailure(null);
+		let refused = false;
+		const data = await request<{ repos: RepoEntry[] }>("/api/repos", {
+			onError: () => {
+				refused = true;
+			},
+		});
 		if (data) {
 			setRepos(data.repos);
+		} else {
+			// A request that got no response at all, as when the device has
+			// dropped off the tailnet, fails without calling onError.
+			setFailure(refused ? "refused" : "unreachable");
 		}
 		setLoading(false);
 	}, [request]);
@@ -139,7 +154,28 @@ export function DashboardPage() {
 				{loading && (
 					<div className="dashboard-message">Loading repositories...</div>
 				)}
-				{!loading && repos.length === 0 && (
+				{!loading && failure && (
+					<div className="dashboard-empty">
+						{failure === "unreachable" ? (
+							<>
+								<p>Couldn't reach the Rift server</p>
+								<p className="dashboard-empty-hint">
+									Check that Tailscale is connected on this device
+								</p>
+							</>
+						) : (
+							<p>Couldn't load repositories</p>
+						)}
+						<button
+							type="button"
+							className="dashboard-retry"
+							onClick={fetchRepos}
+						>
+							Try again
+						</button>
+					</div>
+				)}
+				{!loading && !failure && repos.length === 0 && (
 					<div className="dashboard-empty">
 						<p>No repositories found</p>
 						<p className="dashboard-empty-hint">
