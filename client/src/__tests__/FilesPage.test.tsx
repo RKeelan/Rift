@@ -8,7 +8,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { useEffect } from "react";
+import { Profiler, useEffect } from "react";
 import {
 	MemoryRouter,
 	Route,
@@ -83,11 +83,13 @@ function json(body: unknown, status = 200) {
  * Renders the page, which reads the tree's top folder whenever it renders.
  * Folder listings are answered from `folders`, and every other request goes
  * to the fetch the test has set up. `listed` gathers the folders read.
+ * `onCommit` is called as each render that changes the page is committed.
  */
 function renderFilesPage(
 	initialEntries = ["/files"],
 	props: { writesAllowed?: boolean | null } = {},
 	folders: Folders = { ".": [] },
+	onCommit?: () => void,
 ) {
 	const answer = globalThis.fetch;
 	const listed: string[] = [];
@@ -115,7 +117,7 @@ function renderFilesPage(
 	// Selected before the page first renders, as the app selects it before
 	// opening the page, so each request is made once, for the right repo.
 	globalThis.localStorage.setItem("rift:selected-repo", "test-repo");
-	const result = render(
+	const page = (
 		<MemoryRouter initialEntries={initialEntries}>
 			<ErrorBannerProvider>
 				<SessionProvider>
@@ -133,9 +135,33 @@ function renderFilesPage(
 					</Routes>
 				</SessionProvider>
 			</ErrorBannerProvider>
-		</MemoryRouter>,
+		</MemoryRouter>
+	);
+	const result = render(
+		onCommit ? (
+			<Profiler id="files-page" onRender={onCommit}>
+				{page}
+			</Profiler>
+		) : (
+			page
+		),
 	);
 	return { ...result, listed };
+}
+
+// What the main action's place of the file on screen shows at each commit
+// that changes it, or "closed" once no file is open. `record` is the
+// commit callback for renderFilesPage.
+function mainActionCommits() {
+	const shown: string[] = [];
+	const record = () => {
+		const action = document.querySelector(
+			".changes-editor-view:not(.changes-editor-view--hidden) .text-file-editor-action",
+		);
+		const text = action === null ? "closed" : (action.textContent ?? "");
+		if (shown.at(-1) !== text) shown.push(text);
+	};
+	return { shown, record };
 }
 
 // Whether the list is on screen, with no file open over it. The list stays
@@ -311,8 +337,8 @@ function backButton(container: HTMLElement) {
 	});
 }
 
-// A bar's contents in order: each control by its label or its text, the
-// file's name by the name alone, and the main action's empty place by "".
+// A bar's contents in order: each control by its label or its text, and the
+// file's name by the name alone.
 function barContents(bar: Element) {
 	return [...bar.children].map((child) => {
 		if (child.classList.contains("text-file-editor-name")) {
@@ -325,16 +351,39 @@ function barContents(bar: Element) {
 	});
 }
 
-// Waits for an editable buffer, with the page's whole-file action offered in
-// the editor's bar.
+// The bar's main action on screen.
+function mainAction(container: HTMLElement) {
+	const action = editorBar(container).querySelector(".text-file-editor-action");
+	if (!action) throw new Error("no main action in the bar");
+	return action;
+}
+
+// The item named in the menu of the bar on screen, which this opens unless
+// it is open already.
+function menuItem(container: HTMLElement, name: string) {
+	const bar = within(editorBar(container));
+	if (bar.queryByRole("menu") === null) {
+		fireEvent.click(bar.getByRole("button", { name: "More actions" }));
+	}
+	return bar.getByRole("menuitem", { name });
+}
+
+// Waits for the item named in the menu of the bar on screen to be on offer.
+async function enabledMenuItem(container: HTMLElement, name: string) {
+	return await waitFor(() => {
+		const item = menuItem(container, name);
+		expect(greyed(item)).toBe(false);
+		return item;
+	});
+}
+
+// Waits for an editable buffer, with Save in the main action's place.
 async function findEditableEditor(container: HTMLElement) {
 	await waitFor(() => {
 		expect(
 			container.querySelector(".cm-content")?.getAttribute("contenteditable"),
 		).toBe("true");
-		expect(
-			within(editorBar(container)).getByRole("button", { name: "Stage file" }),
-		).not.toBeNull();
+		expect(mainAction(container).textContent).toBe("Save");
 	});
 }
 
@@ -1192,8 +1241,7 @@ describe("FilesPage", () => {
 			expect(greyed(save)).toBe(false);
 		});
 		fireEvent.click(save);
-		const stage = () =>
-			within(editorBar(container)).getByRole("button", { name: "Stage file" });
+		const stage = () => menuItem(container, "Stage file");
 		await waitFor(() => {
 			expect(greyed(stage())).toBe(false);
 		});
@@ -1222,10 +1270,7 @@ describe("FilesPage", () => {
 		const { container } = renderFilesPage();
 		await openOnlyFile(container);
 
-		const stage = () =>
-			within(editorBar(container)).getByRole("button", {
-				name: "Stage deletion",
-			});
+		const stage = () => menuItem(container, "Stage deletion");
 		await waitFor(() => {
 			expect(greyed(stage())).toBe(false);
 		});
@@ -1329,7 +1374,7 @@ describe("FilesPage", () => {
 		expect(barContents(editorBar(container))).toEqual([
 			"Back to file list",
 			"app.ts",
-			"Stage file",
+			"Save",
 			"Previous change",
 			"Next change",
 			"More actions",
@@ -1341,9 +1386,14 @@ describe("FilesPage", () => {
 			}),
 		);
 		expect(editorBar(container).contains(screen.getByRole("menu"))).toBe(true);
+		expect(
+			within(screen.getByRole("menu")).getByRole("menuitem", {
+				name: "Stage file",
+			}),
+		).not.toBeNull();
 	});
 
-	test("fills the bar for each kind of file", async () => {
+	test("fills the bar and its menu for each kind of file", async () => {
 		// The working tree holds "current", HEAD "previous", and the index
 		// whatever the kind of file needs. The editor marks the changes from
 		// its own diff, since git's is left empty.
@@ -1374,6 +1424,7 @@ describe("FilesPage", () => {
 				files: [unstaged],
 				open: "false",
 				action: "Stage file",
+				main: "Save",
 				side: "Unstaged (greyed out)",
 			},
 			{
@@ -1382,6 +1433,7 @@ describe("FilesPage", () => {
 				index: "current\n",
 				open: "true",
 				action: "Unstage file",
+				main: "Unstage",
 				side: "Staged (greyed out)",
 			},
 			{
@@ -1390,6 +1442,7 @@ describe("FilesPage", () => {
 				index: "middle\n",
 				open: "false",
 				action: "Stage file",
+				main: "Save",
 				side: "Unstaged",
 			},
 			{
@@ -1397,6 +1450,7 @@ describe("FilesPage", () => {
 				files: [{ path: "app.ts", status: "untracked", staged: false }],
 				open: "false",
 				action: "Stage file",
+				main: "Save",
 				side: "Unstaged (greyed out)",
 			},
 			{
@@ -1405,6 +1459,7 @@ describe("FilesPage", () => {
 				index: "current\n",
 				open: "false",
 				action: "Stage file",
+				main: "Save",
 				side: "Unstaged (greyed out)",
 				actionGreyed: true,
 				noChanges: true,
@@ -1414,6 +1469,7 @@ describe("FilesPage", () => {
 				files: [{ path: "app.ts", status: "deleted", staged: false }],
 				open: "false",
 				action: "Stage deletion",
+				main: "Stage",
 				side: "Unstaged (greyed out)",
 				status: "Deleted file",
 			},
@@ -1422,6 +1478,7 @@ describe("FilesPage", () => {
 				files: [{ path: "app.ts", status: "deleted", staged: true }],
 				open: "true",
 				action: "Unstage deletion",
+				main: "Unstage",
 				side: "Staged (greyed out)",
 				status: "Deleted file",
 			},
@@ -1435,7 +1492,7 @@ describe("FilesPage", () => {
 				expect(barContents(editorBar(container))).toEqual([
 					"Back to file list",
 					"app.ts",
-					kind.action,
+					kind.main,
 					"Previous change",
 					"Next change",
 					"More actions",
@@ -1449,11 +1506,21 @@ describe("FilesPage", () => {
 						greyed(bar.getByRole("button", { name })),
 					]).toEqual([kind.name, kind.noChanges === true]);
 				}
-				expect([
+				expect([kind.name, greyed(menuItem(container, kind.action))]).toEqual([
 					kind.name,
-					greyed(bar.getByRole("button", { name: kind.action })),
-				]).toEqual([kind.name, kind.actionGreyed === true]);
+					kind.actionGreyed === true,
+				]);
 			});
+			// The main action is a button, greyed out while nothing is picked or
+			// edited, so that a pick relabels it rather than adding one.
+			expect([kind.name, mainAction(container).tagName]).toEqual([
+				kind.name,
+				"BUTTON",
+			]);
+			expect([kind.name, greyed(mainAction(container))]).toEqual([
+				kind.name,
+				true,
+			]);
 			expect([kind.name, side(container)]).toEqual([kind.name, kind.side]);
 			expect([
 				kind.name,
@@ -1464,7 +1531,7 @@ describe("FilesPage", () => {
 		}
 	});
 
-	test("stages the whole file from the editor's bar and returns to the list", async () => {
+	test("stages the whole file from the editor's menu and returns to the list", async () => {
 		const stageBodies: string[] = [];
 		let files: StatusFile[] = [
 			{ path: "app.ts", status: "modified", staged: false },
@@ -1504,23 +1571,43 @@ describe("FilesPage", () => {
 			},
 		) as unknown as typeof fetch;
 
-		const { container } = renderFilesPage();
+		const commits = mainActionCommits();
+		const { container } = renderFilesPage(
+			["/files"],
+			{},
+			{ ".": [] },
+			commits.record,
+		);
 		await waitFor(() => {
 			expect(container.querySelector(".changes-file-entry")).not.toBeNull();
 		});
 		fireEvent.click(container.querySelector(".changes-file-entry") as Element);
 		await findEditableEditor(container);
 
-		const stageFile = within(editorBar(container)).getByRole("button", {
-			name: "Stage file",
-		}) as HTMLButtonElement;
-		fireEvent.click(stageFile);
+		fireEvent.click(await enabledMenuItem(container, "Stage file"));
 
-		// The action waits for the server, rather than being sent twice.
+		// The menu closes, and the bar says the action is under way in its
+		// main action's place, which stays where it was.
+		expect(within(editorBar(container)).queryByRole("menu")).toBeNull();
 		await waitFor(() => {
 			expect(stageBodies.length).toBe(1);
-			expect(greyed(stageFile)).toBe(true);
+			expect(barContents(editorBar(container))).toEqual([
+				"Back to file list",
+				"app.ts",
+				"Staging...",
+				"Previous change",
+				"Next change",
+				"More actions",
+			]);
 		});
+		expect(greyed(mainAction(container))).toBe(true);
+		// The action waits for the server, rather than being sent twice.
+		expect(greyed(menuItem(container, "Stage file"))).toBe(true);
+		fireEvent.click(
+			within(editorBar(container)).getByRole("button", {
+				name: "More actions",
+			}),
+		);
 		// It names the text on screen by the modification time it loaded.
 		expect(JSON.parse(stageBodies[0])).toEqual({
 			path: "app.ts",
@@ -1534,9 +1621,14 @@ describe("FilesPage", () => {
 			expect(listShown(container)).toBe(true);
 		});
 		expect(screen.getByLabelText("Unstage app.ts")).not.toBeNull();
+		// The bar said so until the list took the file's place.
+		expect(commits.shown.slice(commits.shown.indexOf("Staging..."))).toEqual([
+			"Staging...",
+			"closed",
+		]);
 	});
 
-	test("refuses to stage the whole file from the bar when it changed on disk", async () => {
+	test("refuses to stage the whole file from the menu when it changed on disk", async () => {
 		const stageBodies: string[] = [];
 		const files: StatusFile[] = [
 			{ path: "app.ts", status: "modified", staged: false },
@@ -1586,25 +1678,17 @@ describe("FilesPage", () => {
 		fireEvent.click(container.querySelector(".changes-file-entry") as Element);
 		await findEditableEditor(container);
 
-		fireEvent.click(
-			within(editorBar(container)).getByRole("button", { name: "Stage file" }),
-		);
+		fireEvent.click(await enabledMenuItem(container, "Stage file"));
 
 		await screen.findByText(
 			"The file changed since it was loaded. Reload before staging.",
 		);
 		expect(stageBodies.length).toBe(1);
-		// The file stays open, with its action offered again.
+		// The file stays open, with its action offered again, and the bar no
+		// longer says it is under way.
 		expect(listShown(container)).toBe(false);
-		await waitFor(() => {
-			expect(
-				greyed(
-					within(editorBar(container)).getByRole("button", {
-						name: "Stage file",
-					}),
-				),
-			).toBe(false);
-		});
+		await enabledMenuItem(container, "Stage file");
+		expect(mainAction(container).textContent).toBe("Save");
 	});
 
 	test("stages an untracked file as shown, then returns to the list", async () => {
@@ -1653,7 +1737,13 @@ describe("FilesPage", () => {
 			},
 		) as unknown as typeof fetch;
 
-		const { container } = renderFilesPage();
+		const commits = mainActionCommits();
+		const { container } = renderFilesPage(
+			["/files"],
+			{},
+			{ ".": [] },
+			commits.record,
+		);
 		await waitFor(() => {
 			expect(container.querySelector(".changes-file-entry")).not.toBeNull();
 		});
@@ -1662,14 +1752,7 @@ describe("FilesPage", () => {
 			expect(container.querySelector(".cm-content")).not.toBeNull();
 		});
 
-		const stageFile = await waitFor(() => {
-			const button = within(editorBar(container)).getByRole("button", {
-				name: "Stage file",
-			}) as HTMLButtonElement;
-			expect(greyed(button)).toBe(false);
-			return button;
-		});
-		fireEvent.click(stageFile);
+		fireEvent.click(await enabledMenuItem(container, "Stage file"));
 
 		// The editor names the version on screen, so a file changed on disk
 		// since it loaded is refused rather than staged unseen.
@@ -1685,6 +1768,12 @@ describe("FilesPage", () => {
 			expect(listShown(container)).toBe(true);
 		});
 		expect(screen.getByLabelText("Unstage new.ts")).not.toBeNull();
+		// The bar said the stage was under way until the list took the file's
+		// place.
+		expect(commits.shown.slice(commits.shown.indexOf("Staging..."))).toEqual([
+			"Staging...",
+			"closed",
+		]);
 	});
 
 	test("refresh button is present", async () => {
@@ -1766,7 +1855,7 @@ describe("FilesPage", () => {
 		});
 	});
 
-	test("unstages a whole staged file from the editor's bar and returns to the list", async () => {
+	test("unstages a whole staged file from the editor's menu and returns to the list", async () => {
 		const unstageBodies: string[] = [];
 		let files: StatusFile[] = [
 			{ path: "app.ts", status: "modified", staged: true },
@@ -1824,11 +1913,7 @@ describe("FilesPage", () => {
 			expect(container.querySelector(".changes-diff-view")).not.toBeNull();
 		});
 
-		fireEvent.click(
-			within(editorBar(container)).getByRole("button", {
-				name: "Unstage file",
-			}),
-		);
+		fireEvent.click(await enabledMenuItem(container, "Unstage file"));
 
 		await waitFor(() => {
 			expect(unstageBodies.length).toBe(1);
@@ -1878,15 +1963,22 @@ describe("FilesPage", () => {
 			expect(container.querySelector(".cm-content")).not.toBeNull();
 		});
 		expect(screen.getByText("Read-only: writes are disabled")).not.toBeNull();
-		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+		// The bar offers nothing but Save, greyed out.
+		expect(mainAction(container).textContent).toBe("Save");
+		expect(greyed(mainAction(container))).toBe(true);
+		fireEvent.click(
+			within(editorBar(container)).getByRole("button", {
+				name: "More actions",
+			}),
+		);
 		const stageButtons = Array.from(
 			container.querySelectorAll<HTMLButtonElement>("button:not([role=tab])"),
 		).filter((button) => button.textContent?.startsWith("Stage"));
-		// Only the bar's whole-file action remains, and it is disabled.
+		// Only the menu's whole-file action remains, and it is disabled.
 		expect(stageButtons.length).toBe(1);
 		const [stageFile] = stageButtons;
 		expect(stageFile.textContent).toBe("Stage file");
-		expect(editorBar(container).contains(stageFile)).toBe(true);
+		expect(screen.getByRole("menu").contains(stageFile)).toBe(true);
 		expect(greyed(stageFile)).toBe(true);
 		expect(stageFile.title).toBe("The server does not allow changes");
 	});
@@ -1930,11 +2022,10 @@ describe("FilesPage", () => {
 		});
 		expect(screen.getByText("Checking write access...")).not.toBeNull();
 		expect(screen.queryByText("Read-only: writes are disabled")).toBeNull();
-		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+		expect(mainAction(container).textContent).toBe("Save");
+		expect(greyed(mainAction(container))).toBe(true);
 		expect(container.querySelectorAll(".cm-pickTarget").length).toBe(0);
-		const stageFile = within(editorBar(container)).getByRole("button", {
-			name: "Stage file",
-		}) as HTMLButtonElement;
+		const stageFile = menuItem(container, "Stage file");
 		expect(greyed(stageFile)).toBe(true);
 		expect(stageFile.hasAttribute("title")).toBe(false);
 	});
@@ -2367,11 +2458,7 @@ describe("switching between a file's unstaged and staged changes", () => {
 		await screen.findByText("Unsaved changes");
 		switchSide(container);
 
-		fireEvent.click(
-			within(editorBar(container)).getByRole("button", {
-				name: "Unstage file",
-			}),
-		);
+		fireEvent.click(await enabledMenuItem(container, "Unstage file"));
 
 		await waitFor(() => {
 			expect(urls.some((url) => url.includes("/api/git/unstage"))).toBe(true);
@@ -2381,6 +2468,50 @@ describe("switching between a file's unstaged and staged changes", () => {
 			"?path=app.ts&staged=false",
 		);
 		expect(view?.state.doc.toString()).toBe("edited current\n");
+	});
+
+	test("says on the side it came from that a whole-file unstage is under way", async () => {
+		mockFileRequests(
+			BOTH,
+			[],
+			[{ path: "app.ts", status: "modified", staged: false }],
+		);
+		// The unstage answers once the test lets it.
+		const answer = globalThis.fetch;
+		let release = () => {};
+		globalThis.fetch = mock(
+			(input: string | URL | Request, init?: RequestInit) => {
+				if (init?.method !== "POST") return answer(input, init);
+				return new Promise<Response>((resolve) => {
+					release = () => resolve(answer(input, init));
+				});
+			},
+		) as unknown as typeof fetch;
+		const { container } = renderFilesPage(["/files?path=app.ts&staged=true"]);
+		await waitFor(() => {
+			expect(container.querySelectorAll(".cm-content").length).toBe(2);
+		});
+		expect(mainAction(container).textContent).toBe("Unstage");
+
+		fireEvent.click(await enabledMenuItem(container, "Unstage file"));
+
+		await waitFor(() => {
+			expect(mainAction(container).textContent).toBe("Unstaging...");
+		});
+		expect(greyed(mainAction(container))).toBe(true);
+		// The working tree, out of sight behind it, says nothing of it.
+		expect(
+			container.querySelector(
+				".changes-editor-view--hidden .text-file-editor-action",
+			)?.textContent,
+		).toBe("Save");
+
+		await act(async () => {
+			release();
+		});
+		await waitFor(() => {
+			expect(listShown(container)).toBe(true);
+		});
 	});
 
 	test("stages lines of an untracked file and stays in it, with the rest unstaged", async () => {
@@ -2557,6 +2688,7 @@ describe("switching between a file's unstaged and staged changes", () => {
 		]);
 
 		await findEditableEditor(container);
+		await enabledMenuItem(container, "Stage file");
 		await waitFor(() => {
 			expect(container.querySelector(".cm-changedLine--added")).not.toBeNull();
 			expect(container.querySelector(".cm-pickTarget") === null).toBe(true);
@@ -2918,7 +3050,7 @@ describe("staging and unstaging from the editor", () => {
 		]);
 		const { container } = renderFilesPage(["/files"]);
 
-		// The list's button, and the bar's action on the whole file, which
+		// The list's button, and the menu's action on the whole file, which
 		// returns to the list.
 		fireEvent.click(await screen.findByLabelText("Stage app.ts"));
 		await waitFor(() => {
@@ -2934,9 +3066,7 @@ describe("staging and unstaging from the editor", () => {
 				?.querySelector(".changes-file-entry") as Element,
 		);
 		await findEditableEditor(container);
-		fireEvent.click(
-			within(editorBar(container)).getByRole("button", { name: "Stage file" }),
-		);
+		fireEvent.click(await enabledMenuItem(container, "Stage file"));
 		await waitFor(() => {
 			expect(listShown(container)).toBe(true);
 		});
@@ -2976,25 +3106,23 @@ describe("staging and unstaging from the editor", () => {
 			}
 		}) as typeof stagedEditor.dispatch;
 		const before = requests.length;
-		// Each time the staged side shows its Unstage file on offer again.
+		// Each time the staged side, on screen, stops saying that the unstage
+		// is under way.
 		let offeredAgain = 0;
 		const observer = new MutationObserver(() => {
 			const shown = container.querySelector(
 				".changes-editor-view:not(.changes-editor-view--hidden)",
 			);
-			const button =
-				shown &&
-				within(shown as HTMLElement).queryByRole("button", {
-					name: "Unstage file",
-				});
-			if (button && !greyed(button)) offeredAgain += 1;
+			const name = shown?.querySelector(".text-file-editor-name-side")
+				?.firstChild?.textContent;
+			const main = shown?.querySelector(".text-file-editor-action");
+			if (name === "Staged" && main?.textContent !== "Unstaging...") {
+				offeredAgain += 1;
+			}
 		});
 
-		fireEvent.click(
-			within(editorBar(container)).getByRole("button", {
-				name: "Unstage file",
-			}),
-		);
+		fireEvent.click(await enabledMenuItem(container, "Unstage file"));
+		expect(mainAction(container).textContent).toBe("Unstaging...");
 		observer.observe(container, {
 			subtree: true,
 			childList: true,
@@ -3020,6 +3148,48 @@ describe("staging and unstaging from the editor", () => {
 		expect(requests.bodies).toEqual([
 			{ path: "app.ts", context: { head: false } },
 		]);
+	});
+
+	test("ends a whole-file unstage under unsaved edits, so a staged side that a stage brings back says nothing of it", async () => {
+		serveRepo([FIRST_STAGED, NONE_STAGED, FIRST_STAGED]);
+		const { container } = renderFilesPage(["/files?path=app.ts&staged=false"]);
+		const staged = await waitFor(() => sideView(container, "Staged"));
+		await waitFor(() => {
+			expect(strips(staged)).toEqual(["Unstage the change at line 1"]);
+		});
+		const working = await editorOf(sideView(container, "Unstaged"));
+		act(() => {
+			working.dispatch({ changes: { from: 0, insert: "edited " } });
+		});
+		await screen.findByText("Unsaved changes");
+		switchSide(container);
+		fireEvent.click(await enabledMenuItem(container, "Unstage file"));
+		await waitFor(() => {
+			expect(side(container)).toBe("Unstaged (greyed out)");
+		});
+
+		// With the edits gone, a change staged from its strip brings the
+		// staged side back.
+		act(() => {
+			working.dispatch({ changes: { from: 0, to: "edited ".length } });
+		});
+		await waitFor(() => {
+			expect(strips(sideView(container, "Unstaged"))).toEqual([
+				"Stage the change at line 1",
+				"Stage the change at line 3",
+			]);
+		});
+		fireEvent.click(
+			screen.getByRole("button", { name: "Stage the change at line 1" }),
+		);
+		await waitFor(() => {
+			expect(side(container)).toBe("Unstaged");
+		});
+		switchSide(container);
+
+		expect(side(container)).toBe("Staged");
+		expect(mainAction(container).textContent).toBe("Unstage");
+		await enabledMenuItem(container, "Unstage file");
 	});
 
 	test("reads a file's context afresh when it opens again after a stage", async () => {
@@ -3766,10 +3936,7 @@ describe("the tree of unchanged files", () => {
 			"?path=README.md&staged=false",
 		);
 		expect(side(container)).toBe("Unstaged (greyed out)");
-		const stageFile = () =>
-			within(editorBar(container)).getByRole("button", {
-				name: "Stage file",
-			}) as HTMLButtonElement;
+		const stageFile = () => menuItem(container, "Stage file");
 		expect(greyed(stageFile())).toBe(true);
 		expect(container.querySelector(".cm-changedLine") === null).toBe(true);
 

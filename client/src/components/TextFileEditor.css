@@ -158,11 +158,6 @@ button.text-file-editor-name[aria-disabled="true"] {
 	cursor: default;
 }
 
-.text-file-editor-action--empty {
-	border: 0;
-	background: none;
-}
-
 /* The menu of less frequent actions, at the end of the bar, opening upward. */
 .text-file-editor-menu {
 	position: relative;

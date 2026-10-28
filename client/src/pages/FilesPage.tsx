@@ -158,6 +158,12 @@ export function FilesPage({
 	const [refreshing, setRefreshing] = useState(false);
 	const [notGitRepo, setNotGitRepo] = useState(false);
 	const [actionPending, setActionPending] = useState(false);
+	// The side of a file whose whole-file action from its menu is under way,
+	// which the side's bar shows until the action ends.
+	const [fileActionUnderWay, setFileActionUnderWay] = useState<{
+		path: string;
+		staged: boolean;
+	} | null>(null);
 	const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
 	// Bumped after a stage or unstage, which changes the index, so each side
 	// takes its comparison and diff afresh, and the editor's change
@@ -826,15 +832,19 @@ export function FilesPage({
 			// unsaved edits shows the working tree instead, so the edits stay
 			// on screen, drawn from the file's context the answer gives.
 			const toWorkingTree = staged && editorDirty;
+			setFileActionUnderWay({ path: selectedPath, staged });
 			const answer = await applyStageAction(
 				selectedPath,
 				staged ? "unstage" : "stage",
 				toWorkingTree ? { head: false } : undefined,
-				// The bar offers Save, not Stage, while the buffer has unsaved
-				// edits, so the text on screen is the file as loaded or saved.
+				// Staging waits while the buffer has unsaved edits, so the text
+				// on screen is the file as loaded or saved.
 				!staged && mtimeMs !== null ? mtimeMs : undefined,
 			);
-			if (answer === null) return;
+			if (answer === null) {
+				setFileActionUnderWay(null);
+				return;
+			}
 			if (toWorkingTree) {
 				// The router shows the switch in a transition, so the rest goes in
 				// the same one: the staged side closes in the frame that would
@@ -843,6 +853,7 @@ export function FilesPage({
 				startTransition(() => {
 					applyChangedFiles(answer.files);
 					setActionPending(false);
+					setFileActionUnderWay(null);
 					takeIndexChange(selectedPath, answer.context);
 					setSearchParams(
 						{ path: selectedPath, staged: "false" },
@@ -851,7 +862,13 @@ export function FilesPage({
 				});
 			} else {
 				showFiles(answer.files);
-				leaveDetail();
+				// The router leaves the file in a transition, so the action ends
+				// in the same one, and the bar says it is under way until the
+				// list takes the file's place.
+				startTransition(() => {
+					setFileActionUnderWay(null);
+					leaveDetail();
+				});
 			}
 		},
 		[
@@ -870,7 +887,7 @@ export function FilesPage({
 	// editor.
 	let fileView: ReactNode = null;
 	if (selected) {
-		// Staging or unstaging the whole file, offered in each side's bar.
+		// Staging or unstaging the whole file, offered in each side's menu.
 		const fileActionFor =
 			(staged: boolean) =>
 			(label: string): FileAction => ({
@@ -878,16 +895,19 @@ export function FilesPage({
 				onClick: (mtimeMs) => {
 					void handleWholeFileAction(staged, mtimeMs);
 				},
-				// The working tree's bar offers Save in its place while the
-				// buffer has unsaved edits, so only refused writes need
-				// explaining. A side with no changes, such as an unchanged
-				// file's working tree, has nothing to act on.
+				// Staging waits until the working tree's unsaved edits are
+				// saved, and the bar offers Save meanwhile, so only refused
+				// writes need explaining. A side with no changes, such as an
+				// unchanged file's working tree, has nothing to act on.
 				disabled:
 					actionPending ||
 					!canWrite ||
 					(!staged && editorDirty) ||
 					statusOf(staged) === null,
 				title: writesRefused ? WRITES_DISABLED_TITLE : undefined,
+				pending:
+					fileActionUnderWay?.path === selected.path &&
+					fileActionUnderWay.staged === staged,
 			});
 		// A stage that builds the staged side asks for HEAD's copy for it.
 		const askForHead = !sides.includes(true);

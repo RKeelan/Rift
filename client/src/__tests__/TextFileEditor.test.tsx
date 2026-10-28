@@ -94,7 +94,7 @@ function selectLines(view: View, first: number, last = first) {
 }
 
 // The bar's contents in order: each control named by its label or its text,
-// the file's name by the name alone, and the main action's empty place by "".
+// and the file's name by the name alone.
 function barButtons(container: HTMLElement) {
 	const bar = container.querySelector(".text-file-editor-bar");
 	if (!bar) throw new Error("no bar");
@@ -154,6 +154,19 @@ async function enabledButton(name: string) {
 		expect(greyed(button)).toBe(false);
 	});
 	return button;
+}
+
+// Opens the bar's menu, unless it is open already, and waits for the item
+// named to be on offer in it.
+async function enabledMenuItem(name: string) {
+	if (screen.queryByRole("menu") === null) {
+		fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+	}
+	const item = await screen.findByRole("menuitem", { name });
+	await waitFor(() => {
+		expect(greyed(item)).toBe(false);
+	});
+	return item;
 }
 
 // Presses each of the editor's tap targets while the editor has focus and
@@ -1222,7 +1235,7 @@ describe("staging", () => {
 			changeDiff: null,
 		});
 
-		fireEvent.click(await enabledButton("Stage file"));
+		fireEvent.click(await enabledMenuItem("Stage file"));
 
 		await waitFor(() => {
 			expect(requests.length).toBe(1);
@@ -1244,7 +1257,7 @@ describe("staging", () => {
 			"",
 		);
 
-		const stageFile = await enabledButton("Stage file");
+		const stageFile = await enabledMenuItem("Stage file");
 		// With no lines, there is nothing to pick or to stage by line.
 		expect(view.dom.querySelector(".cm-pickTarget") === null).toBe(true);
 		expect(view.dom.querySelector(".cm-changeStrip") === null).toBe(true);
@@ -1887,7 +1900,7 @@ describe("unstaging", () => {
 				["line", 3, "+"],
 			]);
 		});
-		fireEvent.click(await enabledButton("Unstage file"));
+		fireEvent.click(await enabledMenuItem("Unstage file"));
 		expect(unstagedWhole).toBe(1);
 		expect(requests.length).toBe(0);
 
@@ -2717,7 +2730,7 @@ describe("line picking", () => {
 		);
 
 		await screen.findByText(
-			"Git's diff doesn't match this file. Reload, or stage the whole file.",
+			"Git's diff doesn't match this file. Reload, or stage the whole file, from the ⋮ menu.",
 		);
 		expect(container.querySelector(".cm-pickTarget--waiting")).not.toBeNull();
 
@@ -2794,8 +2807,8 @@ describe("line picking", () => {
 				["line", 3, "+"],
 			]);
 		});
-		// With nothing picked, the file stages whole.
-		await enabledButton("Stage file");
+		// The menu stages the file whole.
+		await enabledMenuItem("Stage file");
 
 		await tap(container, 1);
 		await tap(container, 3);
@@ -2825,7 +2838,7 @@ describe("line picking", () => {
 			NEW_FILE,
 		);
 
-		await enabledButton("Stage file");
+		await enabledMenuItem("Stage file");
 		await waitFor(() => {
 			expect(pickTargets(container)).toEqual([]);
 		});
@@ -2920,7 +2933,7 @@ describe("line picking", () => {
 			},
 		);
 
-		await enabledButton("Stage file");
+		await enabledMenuItem("Stage file");
 		await waitFor(() => {
 			expect(pickTargets(container)).toEqual([]);
 		});
@@ -2977,7 +2990,7 @@ describe("line picking", () => {
 			expect(stagedByLine).toBe(1);
 		});
 
-		fireEvent.click(await enabledButton("Stage file"));
+		fireEvent.click(await enabledMenuItem("Stage file"));
 		await waitFor(() => {
 			expect(stagedWhole).toBe(1);
 		});
@@ -3009,9 +3022,12 @@ describe("line picking", () => {
 			expect(screen.queryByRole("button", { name: /^Stage/ }) === null).toBe(
 				true,
 			);
-			expect(screen.queryByRole("button", { name: /^Unstage/ }) === null).toBe(
-				true,
-			);
+			// The staged side's Unstage stays greyed out.
+			expect(
+				screen
+					.queryAllByRole("button", { name: /^Unstage/ })
+					.map((button) => [button.textContent, greyed(button)]),
+			).toEqual("staged" in props ? [["Unstage", true]] : []);
 			expect(container.querySelector(".text-file-editor-notice") === null).toBe(
 				true,
 			);
@@ -3718,7 +3734,9 @@ describe("bar", () => {
 				headers: { "x-file-mtime-ms": "1" },
 			});
 		}) as unknown as typeof fetch;
-		const { container } = render(
+		const editor = (
+			more: Partial<Parameters<typeof TextFileEditor>[0]> = {},
+		) => (
 			<TextFileEditor
 				filePath="docs/notes.txt"
 				repo="test-repo"
@@ -3727,8 +3745,10 @@ describe("bar", () => {
 				changeType="modified"
 				onStaged={() => {}}
 				{...props}
-			/>,
+				{...more}
+			/>
 		);
+		const { container, rerender } = render(editor());
 		await enabledButton("Next change");
 
 		const { EditorView } = await import("@codemirror/view");
@@ -3736,7 +3756,14 @@ describe("bar", () => {
 			container.querySelector(".cm-editor") as HTMLElement,
 		);
 		if (!view) throw new Error("editor view not found");
-		return { container, view, writes };
+		return {
+			container,
+			view,
+			writes,
+			// Renders the editor again with these props in place of the first.
+			rerender: (more: Partial<Parameters<typeof TextFileEditor>[0]>) =>
+				rerender(editor(more)),
+		};
 	}
 
 	function action(container: HTMLElement) {
@@ -3750,36 +3777,72 @@ describe("bar", () => {
 		return screen.getByRole("menu");
 	}
 
-	test("holds Back, the file's name, the change controls, the file action and the menu, in that order", async () => {
+	test("holds Back, the file's name, the main action, the change controls and the menu, in that order", async () => {
 		let backs = 0;
-		let clicks = 0;
 		const { container } = await renderBar({
 			onBack: () => {
 				backs += 1;
 			},
 			backLabel: "Back to file list",
-			fileAction: {
-				label: "Stage file",
-				onClick: () => {
-					clicks += 1;
-				},
-			},
+			fileAction: { label: "Stage file", onClick: () => {} },
 		});
 
 		expect(barButtons(container)).toEqual([
 			"Back to file list",
 			"notes.txt",
-			"Stage file",
+			"Save",
 			"Previous change",
 			"Next change",
 			"More actions",
 		]);
 		expect(barStatus(container)).toBe("");
 
-		fireEvent.click(screen.getByRole("button", { name: "Stage file" }));
-		expect(clicks).toBe(1);
 		fireEvent.click(screen.getByRole("button", { name: "Back to file list" }));
 		expect(backs).toBe(1);
+	});
+
+	test("offers the action on the whole file in the menu, and keeps it out of the bar", async () => {
+		let clicks: (number | null)[] = [];
+		const fileAction = {
+			label: "Stage file",
+			onClick: (mtimeMs: number | null) => {
+				clicks.push(mtimeMs);
+			},
+		};
+		// The working tree falls back to Save, greyed out, and the staged side
+		// to Unstage, greyed out, as each does without an action on the whole
+		// file.
+		for (const [props, label, main] of [
+			[{}, "Stage file", "Save"],
+			[
+				{ staged: true, onStaged: undefined, onUnstaged: () => {} },
+				"Unstage file",
+				"Unstage",
+			],
+		] as const) {
+			clicks = [];
+			const { container } = await renderBar({
+				...props,
+				fileAction: { ...fileAction, label },
+			});
+
+			expect(barButtons(container)).toEqual([
+				"notes.txt",
+				main,
+				"Previous change",
+				"Next change",
+				"More actions",
+			]);
+			expect(screen.queryByRole("button", { name: label }) === null).toBe(true);
+			expect(greyed(action(container))).toBe(true);
+
+			// It acts on the text on screen, named by its modification time, and
+			// closes the menu.
+			fireEvent.click(await enabledMenuItem(label));
+			expect(clicks).toEqual([1]);
+			expect(screen.queryByRole("menu") === null).toBe(true);
+			cleanup();
+		}
 	});
 
 	test("names the side under the file's name, with any status after it", async () => {
@@ -3856,7 +3919,9 @@ describe("bar", () => {
 		}
 
 		test("keeps focus in the editor through a press while the keyboard is up, so it stays up", async () => {
-			const { container, view } = await renderBar();
+			const { container, view } = await renderBar({
+				fileAction: { label: "Stage file", onClick: () => {} },
+			});
 			act(() => view.focus());
 			act(() => {
 				view.dispatch({
@@ -3881,19 +3946,25 @@ describe("bar", () => {
 				["Redo", true],
 				["Reload", true],
 				["Clear picks", true],
+				["Stage file", true],
 			]);
 			expect(document.activeElement === view.contentDOM).toBe(true);
 			expect(view.state.selection.eq(selection)).toBe(true);
 		});
 
 		test("keeps focus through a press on a greyed-out control too", async () => {
-			const { container, view } = await renderBar();
+			const { container, view } = await renderBar({
+				fileAction: { label: "Stage file", onClick: () => {}, disabled: true },
+			});
 			act(() => view.focus());
 			raiseKeyboard();
 			fireEvent.click(screen.getByRole("button", { name: "More actions" }));
 
 			expect(greyed(action(container))).toBe(true);
 			expect(greyed(screen.getByRole("menuitem", { name: "Undo" }))).toBe(true);
+			expect(greyed(screen.getByRole("menuitem", { name: "Stage file" }))).toBe(
+				true,
+			);
 			expect(pressesPrevented(container)).toEqual([
 				["Save", true],
 				["Previous change", true],
@@ -3903,14 +3974,45 @@ describe("bar", () => {
 				["Redo", true],
 				["Reload", true],
 				["Clear picks", true],
+				["Stage file", true],
 			]);
 		});
 
+		test("keeps focus in the editor through a tap on the action on the whole file while the keyboard is up", async () => {
+			let clicks = 0;
+			const { view } = await renderBar({
+				fileAction: {
+					label: "Stage file",
+					onClick: () => {
+						clicks += 1;
+					},
+				},
+			});
+			act(() => view.focus());
+			raiseKeyboard();
+			const more = screen.getByRole("button", { name: "More actions" });
+			expect(fireEvent.mouseDown(more)).toBe(false);
+			fireEvent.click(more);
+			const item = screen.getByRole("menuitem", { name: "Stage file" });
+
+			expect(fireEvent.mouseDown(item)).toBe(false);
+			fireEvent.click(item);
+
+			expect(clicks).toBe(1);
+			expect(screen.queryByRole("menu") === null).toBe(true);
+			expect(document.activeElement === view.contentDOM).toBe(true);
+		});
+
 		test("lets a press take focus from the editor while the keyboard is down, so it stays down", async () => {
-			const { container, view } = await renderBar();
+			const { container, view } = await renderBar({
+				fileAction: { label: "Stage file", onClick: () => {} },
+			});
 			act(() => view.focus());
 			fireEvent.click(screen.getByRole("button", { name: "More actions" }));
 
+			expect(pressesPrevented(container).map(([name]) => name)).toContain(
+				"Stage file",
+			);
 			expect(
 				pressesPrevented(container).every(([, prevented]) => !prevented),
 			).toBe(true);
@@ -3955,19 +4057,56 @@ describe("bar", () => {
 		});
 	});
 
-	test("shows the file action as the page gives it", async () => {
+	test("shows the file action as the page gives it, greyed out in the menu while it does not apply", async () => {
+		let clicks = 0;
 		await renderBar({
 			fileAction: {
 				label: "Stage file",
-				onClick: () => {},
+				onClick: () => {
+					clicks += 1;
+				},
 				disabled: true,
 				title: "The server does not allow changes",
 			},
 		});
+		const menu = openMenu();
 
-		const stage = screen.getByRole("button", { name: "Stage file" });
+		const stage = within(menu).getByRole("menuitem", { name: "Stage file" });
 		expect(greyed(stage)).toBe(true);
 		expect(stage.title).toBe("The server does not allow changes");
+		// A tap on it does nothing, and leaves the menu open.
+		fireEvent.click(stage);
+		expect(clicks).toBe(0);
+		expect(screen.queryByRole("menu") === null).toBe(false);
+	});
+
+	test("greys out the file action while the editor stages or unstages lines", async () => {
+		let finish = () => {};
+		const { container } = await renderBar(
+			{ fileAction: { label: "Stage file", onClick: () => {} } },
+			() =>
+				new Promise<Response>((resolve) => {
+					finish = () =>
+						resolve(
+							new Response(JSON.stringify({ files: [] }), {
+								headers: { "Content-Type": "application/json" },
+							}),
+						);
+				}),
+		);
+		await tap(container, 2);
+		fireEvent.click(await enabledButton("Stage 1 line"));
+		await screen.findByRole("button", { name: "Staging..." });
+
+		const menu = openMenu();
+		expect(
+			greyed(within(menu).getByRole("menuitem", { name: "Stage file" })),
+		).toBe(true);
+
+		await act(async () => {
+			finish();
+		});
+		await enabledMenuItem("Stage file");
 	});
 
 	test("offers a greyed-out Save when there is nothing else to do", async () => {
@@ -3986,21 +4125,53 @@ describe("bar", () => {
 		expect(writes).toEqual([]);
 	});
 
-	test("keeps the main action's place for a side with nothing to offer", async () => {
-		const { container } = await renderBar({
-			staged: true,
-			onStaged: undefined,
-			onUnstaged: undefined,
-		});
+	test("offers a greyed-out Unstage on the staged side when there is nothing else to do", async () => {
+		let posts = 0;
+		const { container } = await renderBar(
+			{ staged: true, onStaged: undefined, onUnstaged: undefined },
+			async () => {
+				posts += 1;
+				return new Response(JSON.stringify({ files: [] }), {
+					headers: { "Content-Type": "application/json" },
+				});
+			},
+		);
 
 		expect(barButtons(container)).toEqual([
 			"notes.txt",
-			"",
+			"Unstage",
 			"Previous change",
 			"Next change",
 			"More actions",
 		]);
-		expect(action(container).tagName).toBe("SPAN");
+		const unstage = screen.getByRole("button", { name: "Unstage" });
+		expect(greyed(unstage)).toBe(true);
+		fireEvent.click(unstage);
+		expect(posts).toBe(0);
+	});
+
+	test("relabels the staged side's Unstage for picked or selected lines, rather than adding a button", async () => {
+		const { container, view } = await renderBar({
+			staged: true,
+			onStaged: undefined,
+			onUnstaged: () => {},
+		});
+		const button = action(container);
+		expect(button.textContent).toBe("Unstage");
+		expect(greyed(button)).toBe(true);
+
+		await tap(container, 2);
+		await enabledButton("Unstage 1 line");
+		expect(action(container)).toBe(button);
+		fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+		fireEvent.click(screen.getByRole("menuitem", { name: "Clear picks" }));
+		await waitFor(() => {
+			expect(button.textContent).toBe("Unstage");
+		});
+		expect(greyed(button)).toBe(true);
+		selectLines(view, 2);
+		await enabledButton("Unstage selection");
+		expect(action(container)).toBe(button);
 	});
 
 	test("offers no line action for a bare cursor, even on a changed line", async () => {
@@ -4014,14 +4185,14 @@ describe("bar", () => {
 
 		expect(barButtons(container)).toEqual([
 			"notes.txt",
-			"Stage file",
+			"Save",
 			"Previous change",
 			"Next change",
 			"More actions",
 		]);
 	});
 
-	test("offers Stage selection in the file action's place for a selection on a change", async () => {
+	test("offers Stage selection in the main action's place for a selection on a change", async () => {
 		const { container, view } = await renderBar({
 			fileAction: { label: "Stage file", onClick: () => {} },
 		});
@@ -4041,14 +4212,14 @@ describe("bar", () => {
 		selectLines(view, 3);
 		expect(barButtons(container)).toEqual([
 			"notes.txt",
-			"Stage file",
+			"Save",
 			"Previous change",
 			"Next change",
 			"More actions",
 		]);
 	});
 
-	test("offers the picked lines in the file action's place, and Clear picks in the menu", async () => {
+	test("offers the picked lines in the main action's place, and Clear picks in the menu", async () => {
 		const { container } = await renderBar({
 			fileAction: { label: "Stage file", onClick: () => {} },
 		});
@@ -4072,12 +4243,16 @@ describe("bar", () => {
 
 		const clear = clearPicks();
 		expect(greyed(clear)).toBe(false);
+		// The action on the whole file stays on offer beside it.
+		expect(greyed(screen.getByRole("menuitem", { name: "Stage file" }))).toBe(
+			false,
+		);
 		fireEvent.click(clear);
 
 		await waitFor(() => {
 			expect(barButtons(container)).toEqual([
 				"notes.txt",
-				"Stage file",
+				"Save",
 				"Previous change",
 				"Next change",
 				"More actions",
@@ -4188,6 +4363,103 @@ describe("bar", () => {
 		}
 	});
 
+	test("says so in the main action's place while the action on the whole file is under way", async () => {
+		for (const [props, label, busy, lines, idle] of [
+			[{}, "Stage file", "Staging...", "Stage 1 line", "Save"],
+			[
+				{ staged: true, onStaged: undefined, onUnstaged: () => {} },
+				"Unstage file",
+				"Unstaging...",
+				"Unstage 1 line",
+				"Unstage",
+			],
+		] as const) {
+			const fileAction = { label, onClick: () => {} };
+			const underWay = { ...fileAction, disabled: true, pending: true };
+			const { container, rerender } = await renderBar({ ...props, fileAction });
+			const main = () => barButtons(container)[1];
+			const count = container.querySelector(".text-file-editor-bar")?.children
+				.length;
+			// The button there at rest says so, rather than one put in its place.
+			const atRest = action(container);
+			expect(main()).toBe(idle);
+
+			rerender({ fileAction: underWay });
+			expect(main()).toBe(busy);
+			expect(action(container)).toBe(atRest);
+			expect(greyed(action(container))).toBe(true);
+			// The menu keeps the action's own name, greyed out.
+			expect(
+				greyed(within(openMenu()).getByRole("menuitem", { name: label })),
+			).toBe(true);
+			fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+
+			rerender({ fileAction });
+			expect(main()).toBe(idle);
+
+			// Lines picked as it starts don't hide it, and the same button says
+			// so, so nothing beside it moves.
+			await tap(container, 2);
+			const button = await enabledButton(lines);
+			expect(atRest).toBe(button);
+			rerender({ fileAction: underWay });
+			expect(action(container)).toBe(button);
+			expect(button.textContent).toBe(busy);
+			expect(greyed(button)).toBe(true);
+			expect(
+				container.querySelector(".text-file-editor-bar")?.children.length,
+			).toBe(count);
+
+			rerender({ fileAction });
+			await enabledButton(lines);
+			cleanup();
+		}
+	});
+
+	test("says so in the main action's place while it stages an untracked file whole", async () => {
+		let finish = () => {};
+		const { container } = await renderBar(
+			{
+				changeType: "untracked",
+				comparisonContent: "",
+				changeDiff: newFileDiff(
+					"@@ -0,0 +1,5 @@",
+					"+a",
+					"+B",
+					"+c",
+					"+D",
+					"+e",
+				),
+				onFileStaged: () => {},
+			},
+			() =>
+				new Promise<Response>((resolve) => {
+					finish = () =>
+						resolve(
+							new Response(JSON.stringify({ files: [] }), {
+								headers: { "Content-Type": "application/json" },
+							}),
+						);
+				}),
+		);
+		expect(barButtons(container)[1]).toBe("Save");
+
+		fireEvent.click(await enabledMenuItem("Stage file"));
+
+		const pending = await screen.findByRole("button", { name: "Staging..." });
+		expect(greyed(pending)).toBe(true);
+		expect(
+			greyed(within(openMenu()).getByRole("menuitem", { name: "Stage file" })),
+		).toBe(true);
+
+		await act(async () => {
+			finish();
+		});
+		await waitFor(() => {
+			expect(barButtons(container)[1]).toBe("Save");
+		});
+	});
+
 	test("has neither a side nor change controls for a file without sides", async () => {
 		globalThis.fetch = (async () =>
 			new Response("a\nb\n", {
@@ -4294,7 +4566,7 @@ describe("refreshed change context", () => {
 	}
 
 	const MISMATCH =
-		"Git's diff doesn't match this file. Reload, or stage the whole file.";
+		"Git's diff doesn't match this file. Reload, or stage the whole file, from the ⋮ menu.";
 
 	describe("after a save", () => {
 		const COMPARISON = "a\nb\n";
@@ -4892,12 +5164,12 @@ describe("deleted files", () => {
 		});
 		expect(barStatus(container)).toBe("Deleted file");
 		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-		expect(screen.queryByRole("button", { name: /^Stage/ }) === null).toBe(
-			true,
-		);
-		expect(screen.queryByRole("button", { name: /^Unstage/ }) === null).toBe(
-			true,
-		);
+		// Nothing stages by line: the bar's Stage stays greyed out.
+		expect(
+			screen
+				.getAllByRole("button", { name: /^(Stage|Unstage)/ })
+				.map((button) => [button.textContent, greyed(button)]),
+		).toEqual([["Stage", true]]);
 	});
 
 	test("loads the HEAD blob for a staged deletion", async () => {
@@ -4909,6 +5181,42 @@ describe("deleted files", () => {
 					url.includes("/api/git/base-content") && url.includes("staged=true"),
 			),
 		).toBe(true);
+	});
+
+	test("stages or unstages the deletion from the menu, with Stage or Unstage greyed out in the bar", async () => {
+		for (const [staged, label, main, busy] of [
+			[false, "Stage deletion", "Stage", "Staging..."],
+			[true, "Unstage deletion", "Unstage", "Unstaging..."],
+		] as const) {
+			let clicks = 0;
+			const fileAction = {
+				label,
+				onClick: () => {
+					clicks += 1;
+				},
+			};
+			const { container } = await renderDeleted({ staged, fileAction });
+
+			expect(barButtons(container)).toEqual([
+				"notes.txt",
+				main,
+				"Previous change",
+				"Next change",
+				"More actions",
+			]);
+			expect(greyed(screen.getByRole("button", { name: main }))).toBe(true);
+			fireEvent.click(await enabledMenuItem(label));
+			expect(clicks).toBe(1);
+			cleanup();
+
+			// While it is under way, the main action's place says so.
+			await renderDeleted({
+				staged,
+				fileAction: { ...fileAction, disabled: true, pending: true },
+			});
+			expect(greyed(screen.getByRole("button", { name: busy }))).toBe(true);
+			cleanup();
+		}
 	});
 });
 
@@ -5327,6 +5635,37 @@ describe("menu", () => {
 			["menuitem", "Reload"],
 			["menuitem", "Clear picks"],
 		]);
+	});
+
+	test("offers the action on the whole file last", async () => {
+		const added = {
+			comparisonContent: "",
+			changeDiff: "@@ -0,0 +1,2 @@\n+alpha\n+beta\n",
+			onStaged: () => {},
+		};
+		for (const props of [
+			// The page's action.
+			{
+				...added,
+				changeType: "modified" as const,
+				fileAction: { label: "Stage file", onClick: () => {} },
+			},
+			// The editor's own, for an untracked file.
+			{ ...added, changeType: "untracked" as const },
+		]) {
+			await renderEditor(props);
+			fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+
+			expect(menuItems()).toEqual([
+				["menuitem", "Undo"],
+				["menuitem", "Redo"],
+				["menuitemcheckbox", "Wrap lines"],
+				["menuitem", "Reload"],
+				["menuitem", "Clear picks"],
+				["menuitem", "Stage file"],
+			]);
+			cleanup();
+		}
 	});
 
 	test("Reload rereads the file and closes the menu", async () => {

@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import {
 	type SyntheticEvent,
+	startTransition,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -961,13 +962,15 @@ function describeLineCount(count: number): string {
 	return count === 1 ? "1 line" : `${count} lines`;
 }
 
-/** An action on the whole file that the page offers in the editor's bar. */
+/** An action on the whole file that the page offers in the editor's menu. */
 export interface FileAction {
 	label: string;
 	/** Given the modification time of the text the editor shows, or null before it has loaded one. */
 	onClick: (mtimeMs: number | null) => void;
 	disabled?: boolean;
 	title?: string;
+	/** Whether the action is under way, which the bar shows in its main action's place until it ends. */
+	pending?: boolean;
 }
 
 // Shown in place of the edit status when the server refuses changes.
@@ -1130,7 +1133,7 @@ export interface TextFileEditorProps {
 	// leaving the file or acting on it from outside the editor.
 	onDirtyChange?: (dirty: boolean) => void;
 	// The page's action on the whole file, such as staging it, offered in the
-	// bar when no lines are picked or selected.
+	// bar's menu.
 	fileAction?: FileAction;
 	// Leaves the file, from the button at the start of the bar, which
 	// backLabel names.
@@ -1205,6 +1208,9 @@ export function TextFileEditor({
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
 	const [staging, setStaging] = useState(false);
+	// Whether the stage under way is of an untracked file whole, which the
+	// editor makes itself.
+	const [stagingFile, setStagingFile] = useState(false);
 	const [unstaging, setUnstaging] = useState(false);
 	const [dirty, setDirty] = useState(false);
 	const [mtimeMs, setMtimeMs] = useState<number | null>(null);
@@ -2864,8 +2870,10 @@ export function TextFileEditor({
 			}
 
 			setStaging(true);
+			setStagingFile(wholeFile);
 			setError(null);
 			let holdsSelection = false;
+			let handedToPage = false;
 
 			try {
 				const body: {
@@ -2940,7 +2948,15 @@ export function TextFileEditor({
 				}
 				if (holdsSelection) selectionHoldRef.current?.release(true);
 				if (wholeFile && onFileStaged) {
-					onFileStaged(files);
+					// The page leaves the file, and the router changes the address
+					// in a transition, so the stage ends in the same transition:
+					// the bar says it is under way until the file closes.
+					handedToPage = true;
+					startTransition(() => {
+						setStaging(false);
+						setStagingFile(false);
+						onFileStaged(files);
+					});
 				} else {
 					onStaged?.(files, context);
 				}
@@ -2951,7 +2967,10 @@ export function TextFileEditor({
 					err instanceof Error ? err.message : "Failed to stage changes",
 				);
 			} finally {
-				setStaging(false);
+				if (!handedToPage) {
+					setStaging(false);
+					setStagingFile(false);
+				}
 			}
 		},
 		[
@@ -3080,7 +3099,7 @@ export function TextFileEditor({
 		fileAction ??
 		(!staged && !deleted && onStaged && changeType === "untracked"
 			? {
-					label: staging ? "Staging..." : "Stage file",
+					label: "Stage file",
 					onClick: () => {
 						void handleStage("file");
 					},
@@ -3092,12 +3111,16 @@ export function TextFileEditor({
 						staging ||
 						dirty ||
 						draftOfferPending,
+					pending: stagingFile,
 				}
 			: undefined);
 	// The page's action on the whole file waits on the editor too, as the
 	// editor's own actions do.
 	const fileActionBlocked =
 		loading || saving || staging || unstaging || draftOfferPending;
+	const fileActionDisabled =
+		wholeFileAction?.disabled === true || fileActionBlocked;
+	const fileActionPending = wholeFileAction?.pending === true;
 	const editable = !readOnly && !staged && !deleted;
 	const showPicks = lineActionAvailable && !dirty && pickedCount > 0;
 	const showSelection =
@@ -3112,12 +3135,14 @@ export function TextFileEditor({
 	const mismatchTitle = gitDiffMismatch
 		? "Git's diff doesn't match this file"
 		: undefined;
-	// The bar's main action: Save while there are unsaved edits, Stage or
-	// Unstage for the picked lines or else a selection that covers a change,
-	// and otherwise the action on the whole file. The working tree offers Save
-	// greyed out when there is nothing else, and a side without even that keeps
-	// the action's place empty.
-	const mainAction: FileAction | null =
+	// The bar's main action: Save while there are unsaved edits, Staging... or
+	// Unstaging..., greyed out, while the menu's action on the whole file is
+	// under way, and otherwise Stage or Unstage for the picked lines or else a
+	// selection that covers a change. With nothing to do, the working tree
+	// offers Save greyed out, and the staged side and a deleted file's working
+	// tree offer Unstage or Stage greyed out, so a tap that brings an action
+	// relabels a button already there rather than adding one.
+	const mainAction: FileAction =
 		dirty && editable
 			? {
 					label: saving ? "Saving..." : "Save",
@@ -3126,24 +3151,28 @@ export function TextFileEditor({
 					},
 					disabled: loading || saving || mtimeMs === null,
 				}
-			: showPicks || showSelection
+			: fileActionPending
 				? {
-						label: lineActionLabel(
-							showPicks ? describeLineCount(pickedCount) : "selection",
-						),
-						onClick: runLineAction,
-						disabled: lineActionDisabled,
-						title: mismatchTitle,
+						label: staged ? "Unstaging..." : "Staging...",
+						onClick: () => {},
+						disabled: true,
 					}
-				: wholeFileAction
+				: showPicks || showSelection
 					? {
-							...wholeFileAction,
-							onClick: () => wholeFileAction.onClick(mtimeMs),
-							disabled: wholeFileAction.disabled || fileActionBlocked,
+							label: lineActionLabel(
+								showPicks ? describeLineCount(pickedCount) : "selection",
+							),
+							onClick: runLineAction,
+							disabled: lineActionDisabled,
+							title: mismatchTitle,
 						}
 					: !staged && !deleted
 						? { label: "Save", onClick: () => {}, disabled: true }
-						: null;
+						: {
+								label: staged ? "Unstage" : "Stage",
+								onClick: () => {},
+								disabled: true,
+							};
 	// Nothing in the bar moves sideways: the name takes whatever room is left,
 	// and the main action keeps one width whatever it says. A control that
 	// does not apply is greyed out, and marked rather than made disabled, so a
@@ -3191,8 +3220,8 @@ export function TextFileEditor({
 			{gitDiffMismatch && (
 				<div className="text-file-editor-notice">
 					{staged
-						? "Git's diff doesn't match this file. Reload, or unstage the whole file."
-						: "Git's diff doesn't match this file. Reload, or stage the whole file."}
+						? "Git's diff doesn't match this file. Reload, or unstage the whole file, from the ⋮ menu."
+						: "Git's diff doesn't match this file. Reload, or stage the whole file, from the ⋮ menu."}
 				</div>
 			)}
 			{content !== null && (
@@ -3240,22 +3269,18 @@ export function TextFileEditor({
 						<span className="text-file-editor-name-file">{fileName}</span>
 					</span>
 				)}
-				{mainAction ? (
-					<button
-						type="button"
-						className="text-file-editor-action"
-						onMouseDown={keepKeyboard}
-						onClick={() => {
-							if (!mainAction.disabled) mainAction.onClick(mtimeMs);
-						}}
-						aria-disabled={Boolean(mainAction.disabled)}
-						title={mainAction.title}
-					>
-						{mainAction.label}
-					</button>
-				) : (
-					<span className="text-file-editor-action text-file-editor-action--empty" />
-				)}
+				<button
+					type="button"
+					className="text-file-editor-action"
+					onMouseDown={keepKeyboard}
+					onClick={() => {
+						if (!mainAction.disabled) mainAction.onClick(mtimeMs);
+					}}
+					aria-disabled={Boolean(mainAction.disabled)}
+					title={mainAction.title}
+				>
+					{mainAction.label}
+				</button>
 				{otherSide && (
 					<>
 						<button
@@ -3369,6 +3394,24 @@ export function TextFileEditor({
 									}}
 								>
 									Clear picks
+								</button>
+							)}
+							{wholeFileAction && (
+								<button
+									type="button"
+									role="menuitem"
+									// The action on the whole file comes after the editor's
+									// own, nearest the button that opens the menu.
+									className="text-file-editor-menu-item"
+									aria-disabled={fileActionDisabled}
+									title={wholeFileAction.title}
+									onClick={() => {
+										if (fileActionDisabled) return;
+										setMenuOpen(false);
+										wholeFileAction.onClick(mtimeMs);
+									}}
+								>
+									{wholeFileAction.label}
 								</button>
 							)}
 						</div>
