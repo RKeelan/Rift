@@ -13,6 +13,7 @@ Read `README.md` first for the product overview, environment behaviour, and the 
 - Validate API changes with tests, and UI changes in the real client on Android (see Testing on Android).
 - Hold every change to the speed requirements, and measure one that could slow an interaction (see Speed requirements).
 - Run `bun run lint`, `bun run format:check`, `bun check`, and `bun test` before handing work off.
+- The repository tracks bugs and planned work as GitHub issues. Open an issue for a bug or follow-up found during a task, such as a review's out-of-scope finding, rather than leaving it in a note.
 
 ## Testing on Android
 
