@@ -350,6 +350,43 @@
 	box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.4);
 }
 
+/* Saying that a side's changes got no answer, in the same place, so the
+   editor's text stays where it is. */
+.changes-context-failure {
+	position: absolute;
+	right: 0;
+	bottom: calc(var(--file-bar-height) + var(--safe-area-bottom));
+	left: 0;
+	z-index: 2;
+	border-top: 1px solid var(--color-border);
+	background: var(--color-surface);
+	box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.4);
+}
+
+.changes-context-failure .load-failure {
+	flex-direction: row;
+	gap: 0.75rem;
+	padding: 0.25rem 0.5rem 0.25rem 1rem;
+	text-align: left;
+}
+
+.changes-context-failure .load-failure-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.changes-context-failure .load-failure p {
+	margin: 0;
+	font-size: 0.875rem;
+}
+
+/* A side whose text itself got no answer says so in place of the text, and
+   its Try again reads the changes too, so it says nothing more over them. */
+.changes-editor-view:has(.text-file-editor > .load-failure)
+> .changes-context-failure {
+	display: none;
+}
+
 .changes-discard-confirm-text {
 	flex: 1;
 	min-width: 0;

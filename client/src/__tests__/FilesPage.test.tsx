@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import {
 	act,
 	cleanup,
@@ -19,6 +19,7 @@ import {
 import { ErrorBannerProvider } from "../components/ErrorBanner.tsx";
 import { SessionProvider, useSession } from "../contexts/SessionContext.tsx";
 import { FilesPage } from "../pages/FilesPage.tsx";
+import { answerTimings, WRITE_UNANSWERED_MESSAGE } from "../serverFetch.ts";
 
 const originalFetch = globalThis.fetch;
 
@@ -2198,24 +2199,30 @@ describe("committing", () => {
 		expect(commitButton().hasAttribute("disabled")).toBe(false);
 	});
 
-	test("keeps the message when the request fails", async () => {
+	test("keeps the message, and reads the list afresh, when the commit gets no answer", async () => {
 		mockFetchForCommit(STAGED);
 		const answer = globalThis.fetch;
-		globalThis.fetch = mock((input: string | URL | Request) =>
-			String(input).includes("/api/git/commit")
+		let statusReads = 0;
+		globalThis.fetch = mock((input: string | URL | Request) => {
+			if (String(input).includes("/api/git/status")) statusReads += 1;
+			return String(input).includes("/api/git/commit")
 				? Promise.reject(new TypeError("Failed to fetch"))
-				: answer(input),
-		) as unknown as typeof fetch;
+				: answer(input);
+		}) as unknown as typeof fetch;
 		renderFilesPage();
 		const box = await messageBox();
 		fireEvent.change(box, { target: { value: "Change the app" } });
+		const readsBefore = statusReads;
 
 		fireEvent.click(commitButton());
 
 		await waitFor(() => {
 			expect(screen.getByRole("alert").textContent).toContain(
-				"Failed to fetch",
+				WRITE_UNANSWERED_MESSAGE,
 			);
+		});
+		await waitFor(() => {
+			expect(statusReads).toBe(readsBefore + 1);
 		});
 		expect((box as HTMLTextAreaElement).value).toBe("Change the app");
 		expect(globalThis.localStorage.getItem("rift:commit-draft:test-repo")).toBe(
@@ -3228,6 +3235,681 @@ describe("staging and unstaging from the editor", () => {
 					.filter((request) => /\/api\/git\/(diff|base-content)/.test(request))
 					.length,
 			).toBe(5);
+		});
+	});
+
+	describe("when the server stops answering", () => {
+		const timings = { ...answerTimings };
+
+		beforeEach(() => {
+			answerTimings.probeAfterMs = 20;
+			answerTimings.probeLimitMs = 20;
+		});
+
+		afterEach(() => {
+			Object.assign(answerTimings, timings);
+		});
+
+		// Leaves every request unanswered while `answering()` is false, as a
+		// computer gone to sleep does, though each stops when aborted. While
+		// it answers, the status and the file's context, as one request reads
+		// it, come from `state()`, and the rest from the fetch set up before.
+		// Returns the requests left unanswered, by method and URL.
+		function goesSilent(answering: () => boolean, state: () => RepoState) {
+			const answer = globalThis.fetch;
+			const unanswered: string[] = [];
+			globalThis.fetch = mock(
+				(input: string | URL | Request, init?: RequestInit) => {
+					const url = String(input);
+					if (!answering()) {
+						unanswered.push(`${init?.method ?? "GET"} ${url}`);
+						return new Promise((_resolve, reject) => {
+							init?.signal?.addEventListener("abort", () =>
+								reject(
+									new DOMException("The operation was aborted.", "AbortError"),
+								),
+							);
+						});
+					}
+					const now = state();
+					if (url.includes("/api/git/status")) {
+						return Promise.resolve(json({ files: now.files }));
+					}
+					if (url.includes("/api/git/open")) {
+						return Promise.resolve(
+							json({
+								unstagedDiff: { diff: now.unstagedDiff, truncated: false },
+								stagedDiff: { diff: now.stagedDiff, truncated: false },
+								index: { content: now.index },
+								head: { content: HEAD },
+							}),
+						);
+					}
+					return answer(input, init);
+				},
+			) as unknown as typeof fetch;
+			return unanswered;
+		}
+
+		// The failure said over the foot of a side's editor, if any.
+		function contextFailure(view: HTMLElement) {
+			return (
+				view.querySelector(".changes-context-failure")?.textContent ?? null
+			);
+		}
+
+		// Opens the file at a side and waits for its strips.
+		async function openAt(staged: boolean, expected: string[]) {
+			const rendered = renderFilesPage([`/files?path=app.ts&staged=${staged}`]);
+			const view = () =>
+				sideView(rendered.container, staged ? "Staged" : "Unstaged");
+			await waitFor(() => {
+				expect(strips(view())).toEqual(expected);
+			});
+			return { ...rendered, view };
+		}
+
+		async function saidInBanner() {
+			await waitFor(() => {
+				expect(screen.getByRole("alert").textContent).toContain(
+					WRITE_UNANSWERED_MESSAGE,
+				);
+			});
+		}
+
+		test("keeps a side's changes when a stage and the reread after it get no answer, and reads them again from Try again", async () => {
+			serveRepo([NONE_STAGED]);
+			const { container, view } = await openAt(false, [
+				"Stage the change at line 1",
+				"Stage the change at line 3",
+			]);
+			let answering = false;
+			const unanswered = goesSilent(
+				() => answering,
+				() => NONE_STAGED,
+			);
+
+			fireEvent.click(
+				screen.getByRole("button", { name: "Stage the change at line 1" }),
+			);
+
+			await saidInBanner();
+			// The reread that follows gets no answer either: the side keeps
+			// the changes it had, greyed out, and says so over the foot of
+			// the editor, not in it.
+			await waitFor(() => {
+				expect(contextFailure(view())).toContain(
+					"Couldn't reach the Rift server",
+				);
+			});
+			expect(strips(view())).toEqual([
+				"Stage the change at line 1 (greyed out)",
+				"Stage the change at line 3 (greyed out)",
+			]);
+			expect(container.querySelector(".text-file-editor-error")).toBeNull();
+			// The reread asks for the list first, and goes no further.
+			expect(unanswered[0]).toBe("POST /api/git/stage?repo=test-repo");
+			expect(
+				unanswered.some((request) => request.includes("/api/git/status")),
+			).toBe(true);
+			expect(
+				unanswered.some((request) => request.includes("/api/git/open?")),
+			).toBe(false);
+
+			answering = true;
+			fireEvent.click(
+				within(view()).getByRole("button", { name: "Try again" }),
+			);
+
+			await waitFor(() => {
+				expect(strips(view())).toEqual([
+					"Stage the change at line 1",
+					"Stage the change at line 3",
+				]);
+			});
+			expect(contextFailure(view())).toBeNull();
+		});
+
+		test("keeps the staged side's text when an unstage gets no answer, and hands over the index's new text in place from Try again", async () => {
+			serveRepo([FIRST_STAGED]);
+			const { container, view } = await openAt(true, [
+				"Unstage the change at line 1",
+			]);
+			const editor = view().querySelector(".cm-editor");
+			let answering = false;
+			// The unstage is made, though its answer never comes.
+			goesSilent(
+				() => answering,
+				() => NONE_STAGED,
+			);
+
+			fireEvent.click(
+				screen.getByRole("button", { name: "Unstage the change at line 1" }),
+			);
+
+			await saidInBanner();
+			await waitFor(() => {
+				expect(contextFailure(view())).toContain(
+					"Couldn't reach the Rift server",
+				);
+			});
+			// The text stays as it was, in the same editor, and nothing on the
+			// side is cleared to read it again.
+			expect(view().querySelector(".cm-editor") === editor).toBe(true);
+			expect((await editorOf(view())).state.doc.toString()).toBe(
+				FIRST_STAGED.index,
+			);
+			expect(view().querySelector(".text-file-editor-message")).toBeNull();
+			expect(strips(view())).toEqual([
+				"Unstage the change at line 1 (greyed out)",
+			]);
+
+			answering = true;
+			fireEvent.click(
+				within(view()).getByRole("button", { name: "Try again" }),
+			);
+
+			// The index's new text, HEAD's now, goes into the same editor.
+			await waitFor(async () => {
+				expect((await editorOf(view())).state.doc.toString()).toBe(HEAD);
+			});
+			expect(view().querySelector(".cm-editor") === editor).toBe(true);
+			expect(strips(view())).toEqual([]);
+			expect(contextFailure(view())).toBeNull();
+			expect(container.querySelector(".text-file-editor-error")).toBeNull();
+		});
+
+		test("puts away the failure while the page asks before discarding unsaved edits", async () => {
+			serveRepo([NONE_STAGED]);
+			const { container, view } = await openAt(false, [
+				"Stage the change at line 1",
+				"Stage the change at line 3",
+			]);
+			goesSilent(
+				() => false,
+				() => NONE_STAGED,
+			);
+			fireEvent.click(
+				screen.getByRole("button", { name: "Stage the change at line 1" }),
+			);
+			await waitFor(() => {
+				expect(contextFailure(view())).not.toBeNull();
+			});
+			const editor = await editorOf(view());
+			act(() => {
+				editor.dispatch({ changes: { from: 0, insert: "x" } });
+			});
+
+			fireEvent.click(backButton(container));
+
+			await screen.findByText("Discard unsaved changes?");
+			expect(contextFailure(view())).toBeNull();
+
+			fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+			await waitFor(() => {
+				expect(contextFailure(view())).not.toBeNull();
+			});
+		});
+
+		test("says the menu's whole-file stage may or may not have been made, and rereads the list and the file's changes", async () => {
+			serveRepo([NONE_STAGED]);
+			const { container, view } = await openAt(false, [
+				"Stage the change at line 1",
+				"Stage the change at line 3",
+			]);
+			const unanswered = goesSilent(
+				() => false,
+				() => NONE_STAGED,
+			);
+
+			fireEvent.click(await enabledMenuItem(container, "Stage file"));
+
+			await saidInBanner();
+			// The file stays open, and the list and the file's changes are
+			// read again, which get no answer either.
+			await waitFor(() => {
+				expect(contextFailure(view())).toContain(
+					"Couldn't reach the Rift server",
+				);
+			});
+			expect(unanswered[0]).toBe("POST /api/git/stage?repo=test-repo");
+			const reads = unanswered.slice(1);
+			expect(reads.some((r) => r.includes("/api/git/status"))).toBe(true);
+			expect(screen.getByTestId("location-search").textContent).toBe(
+				"?path=app.ts&staged=false",
+			);
+		});
+
+		test("says in place of the text, and nowhere else, that a file opened while the server doesn't answer couldn't be read", async () => {
+			serveRepo([NONE_STAGED]);
+			goesSilent(
+				() => false,
+				() => NONE_STAGED,
+			);
+			const { container } = renderFilesPage([
+				"/files?path=app.ts&staged=false",
+			]);
+
+			await waitFor(() => {
+				expect(
+					container.querySelector(".text-file-editor > .load-failure")
+						?.textContent,
+				).toContain("Couldn't reach the Rift server");
+			});
+			expect(screen.queryByRole("alert")).toBeNull();
+		});
+
+		// Serves the repo as `state()` has it, as serveRepo does, except that a
+		// stage gets no answer, and neither does the server's health until the
+		// stage is given up on, as when the computer wakes just after. The
+		// reread that follows asks for the status, then the file's context; `hold`
+		// can hold back the reread's request for either, which then answers with
+		// the repo as it was when asked. Returns the release for what is held.
+		function serveWaking(
+			state: () => RepoState,
+			hold: { status?: boolean; open?: boolean } = {},
+		) {
+			let awake = false;
+			let statusHeld = false;
+			const held: (() => void)[] = [];
+			// Giving up on the stage wakes the server.
+			const unanswered = (init?: RequestInit, wakes = false) =>
+				new Promise<Response>((_resolve, reject) => {
+					init?.signal?.addEventListener("abort", () => {
+						if (wakes) awake = true;
+						reject(
+							new DOMException("The operation was aborted.", "AbortError"),
+						);
+					});
+				});
+			const holding = (respond: () => Response, init?: RequestInit) =>
+				new Promise<Response>((resolve, reject) => {
+					held.push(() => resolve(respond()));
+					init?.signal?.addEventListener("abort", () =>
+						reject(
+							new DOMException("The operation was aborted.", "AbortError"),
+						),
+					);
+				});
+			globalThis.fetch = mock(
+				(input: string | URL | Request, init?: RequestInit) => {
+					const url = String(input);
+					const now = state();
+					if (init?.method === "POST") return unanswered(init, true);
+					// A save is answered with the repo as it then is.
+					if (init?.method === "PUT") {
+						return Promise.resolve(
+							json({
+								mtimeMs: 2,
+								files: now.files,
+								context: {
+									unstagedDiff: { diff: now.unstagedDiff, truncated: false },
+								},
+							}),
+						);
+					}
+					if (url.includes("/api/health")) {
+						return awake
+							? Promise.resolve(json({ status: "ok" }))
+							: unanswered(init);
+					}
+					if (url.includes("/api/git/status")) {
+						const respond = () => json({ files: now.files });
+						if (awake && hold.status && !statusHeld) {
+							statusHeld = true;
+							return holding(respond, init);
+						}
+						return Promise.resolve(respond());
+					}
+					if (url.includes("parts=unstagedDiff%2CstagedDiff")) {
+						const respond = () =>
+							json({
+								unstagedDiff: { diff: now.unstagedDiff, truncated: false },
+								stagedDiff: { diff: now.stagedDiff, truncated: false },
+								index: { content: now.index },
+								head: { content: HEAD },
+							});
+						return hold.open
+							? holding(respond, init)
+							: Promise.resolve(respond());
+					}
+					if (url.includes("/api/git/diff")) {
+						return Promise.resolve(
+							json({
+								diff: url.includes("staged=true")
+									? now.stagedDiff
+									: now.unstagedDiff,
+								truncated: false,
+							}),
+						);
+					}
+					if (url.includes("/api/git/base-content")) {
+						return Promise.resolve(
+							new Response(url.includes("staged=true") ? HEAD : now.index),
+						);
+					}
+					return Promise.resolve(
+						new Response(WORKING, { headers: { "x-file-mtime-ms": "1" } }),
+					);
+				},
+			) as unknown as typeof fetch;
+			return () => {
+				for (const release of held.splice(0)) release();
+			};
+		}
+
+		// Opens the file at the working tree, and stages its first change, which
+		// gets no answer.
+		async function stageWithoutAnswer() {
+			const opened = await openAt(false, [
+				"Stage the change at line 1",
+				"Stage the change at line 3",
+			]);
+			fireEvent.click(
+				screen.getByRole("button", { name: "Stage the change at line 1" }),
+			);
+			await saidInBanner();
+			return opened;
+		}
+
+		test("starts afresh when the file opens again after a reread that got no answer", async () => {
+			serveRepo([NONE_STAGED]);
+			const { container, view } = await openAt(false, [
+				"Stage the change at line 1",
+				"Stage the change at line 3",
+			]);
+			let answering = false;
+			goesSilent(
+				() => answering,
+				() => NONE_STAGED,
+			);
+			fireEvent.click(
+				screen.getByRole("button", { name: "Stage the change at line 1" }),
+			);
+			await waitFor(() => {
+				expect(contextFailure(view())).not.toBeNull();
+			});
+
+			answering = true;
+			fireEvent.click(backButton(container));
+			await waitFor(() => {
+				expect(listShown(container)).toBe(true);
+			});
+			const row = screen
+				.getByLabelText("Stage app.ts")
+				.closest(".changes-file-row");
+			fireEvent.click(row?.querySelector(".changes-file-entry") as Element);
+
+			await waitFor(() => {
+				expect(strips(view())).toEqual([
+					"Stage the change at line 1",
+					"Stage the change at line 3",
+				]);
+			});
+			expect(contextFailure(view())).toBeNull();
+		});
+
+		test("holds the whole-file action while the reread is out, and after it gets no answer", async () => {
+			serveRepo([NONE_STAGED]);
+			const { container, view } = await openAt(false, [
+				"Stage the change at line 1",
+				"Stage the change at line 3",
+			]);
+			// The menu's action on the whole file.
+			const action = () => menuItem(container, "Stage file");
+			expect(greyed(action())).toBe(false);
+			goesSilent(
+				() => false,
+				() => NONE_STAGED,
+			);
+
+			fireEvent.click(
+				screen.getByRole("button", { name: "Stage the change at line 1" }),
+			);
+
+			await saidInBanner();
+			expect(contextFailure(view())).toBeNull();
+			expect(greyed(action())).toBe(true);
+			await waitFor(() => {
+				expect(contextFailure(view())).not.toBeNull();
+			});
+			expect(greyed(action())).toBe(true);
+		});
+
+		test("takes nothing from a reread that a reload overtook", async () => {
+			let state = NONE_STAGED;
+			const release = serveWaking(() => state, { open: true });
+			const { view } = await stageWithoutAnswer();
+
+			// Someone else stages the first change, and the reload shows it,
+			// while the reread's context is still out.
+			state = FIRST_STAGED;
+			fireEvent.click(
+				within(view()).getByRole("button", { name: "More actions" }),
+			);
+			fireEvent.click(within(view()).getByRole("menuitem", { name: "Reload" }));
+			await waitFor(() => {
+				expect(strips(view())).toEqual(["Stage the change at line 3"]);
+			});
+
+			// The reread answers as the repo was when it asked.
+			await act(async () => {
+				release();
+			});
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(strips(view())).toEqual(["Stage the change at line 3"]);
+		});
+
+		test("stops the reread when the file closes, so it puts no older list back", async () => {
+			let state = NONE_STAGED;
+			const release = serveWaking(() => state, { status: true });
+			const { container } = await stageWithoutAnswer();
+
+			state = BOTH_STAGED;
+			fireEvent.click(backButton(container));
+			await waitFor(() => {
+				expect(listShown(container)).toBe(true);
+			});
+			fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+			await screen.findByLabelText("Unstage app.ts");
+			expect(screen.queryByLabelText("Stage app.ts")).toBeNull();
+
+			// The reread's status, held from before the file closed, answers as
+			// the repo was then.
+			await act(async () => {
+				release();
+			});
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(screen.getByLabelText("Unstage app.ts")).toBeDefined();
+			expect(screen.queryByLabelText("Stage app.ts")).toBeNull();
+		});
+
+		test("leaves the repo's changes a save took while the reread was out", async () => {
+			// The file as the index has it, saved: nothing changed.
+			const CLEAN: RepoState = {
+				files: [],
+				index: HEAD,
+				unstagedDiff: "",
+				stagedDiff: "",
+			};
+			let state = NONE_STAGED;
+			const release = serveWaking(() => state, { open: true });
+			const { container, view } = await stageWithoutAnswer();
+
+			// While the reread's context is still out, the file is saved back
+			// to the index's text, which leaves it unchanged.
+			state = CLEAN;
+			const editor = await editorOf(view());
+			act(() => {
+				editor.dispatch({
+					changes: { from: 0, to: editor.state.doc.length, insert: HEAD },
+				});
+			});
+			fireEvent.click(
+				await within(view()).findByRole("button", { name: "Save" }),
+			);
+			await waitFor(() => {
+				expect(screen.queryByLabelText("Stage app.ts") === null).toBe(true);
+			});
+
+			// The reread answers with the status it read before the save.
+			await act(async () => {
+				release();
+			});
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(screen.queryByLabelText("Stage app.ts") === null).toBe(true);
+			expect(greyed(menuItem(container, "Stage file"))).toBe(true);
+		});
+
+		test("reads git's diff afresh, rather than take the reread's, after a save while the reread was out", async () => {
+			// The file saved with its first change alone.
+			const SAVED = "ONE\ntwo\nthree\n";
+			const FIRST_ONLY: RepoState = {
+				files: [{ path: "app.ts", status: "modified", staged: false }],
+				index: HEAD,
+				unstagedDiff: "@@ -1,3 +1,3 @@\n-one\n+ONE\n two\n three\n",
+				stagedDiff: "",
+			};
+			let state = NONE_STAGED;
+			const release = serveWaking(() => state, { open: true });
+			const { view } = await stageWithoutAnswer();
+			const diffReads = () =>
+				(
+					globalThis.fetch as unknown as { mock: { calls: [string][] } }
+				).mock.calls.filter(([url]) => {
+					const asked = String(url);
+					return (
+						asked.includes("/api/git/diff") && asked.includes("staged=false")
+					);
+				}).length;
+
+			// While the reread's context is still out, the file is saved with
+			// its first change alone, which the save's answer gives the diff of.
+			state = FIRST_ONLY;
+			const editor = await editorOf(view());
+			act(() => {
+				editor.dispatch({
+					changes: { from: 0, to: editor.state.doc.length, insert: SAVED },
+				});
+			});
+			fireEvent.click(
+				await within(view()).findByRole("button", { name: "Save" }),
+			);
+			await waitFor(() => {
+				expect(strips(view())).toEqual([
+					"Stage the change at line 1 (greyed out)",
+				]);
+			});
+			const readsBefore = diffReads();
+
+			// The reread's context answers with the diff from before the save,
+			// which the save outdates, so the side asks git for it again.
+			await act(async () => {
+				release();
+			});
+			await waitFor(() => {
+				expect(diffReads()).toBeGreaterThan(readsBefore);
+			});
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(strips(view())).toEqual(["Stage the change at line 1"]);
+		});
+
+		test("holds an untracked file's own whole-file stage while the reread is out", async () => {
+			// A new file, which the editor stages whole itself.
+			const UNTRACKED: RepoState = {
+				files: [{ path: "app.ts", status: "untracked", staged: false }],
+				index: "",
+				unstagedDiff: "@@ -0,0 +1,3 @@\n+ONE\n+two\n+THREE\n",
+				stagedDiff: "",
+			};
+			serveWaking(() => UNTRACKED, { status: true });
+			const { container } = await openAt(false, ["Stage the change at line 1"]);
+			const action = () => menuItem(container, "Stage file");
+			expect(greyed(action())).toBe(false);
+
+			fireEvent.click(
+				screen.getByRole("button", { name: "Stage the change at line 1" }),
+			);
+
+			await saidInBanner();
+			expect(greyed(action())).toBe(true);
+		});
+
+		test("keeps the room under the text once the failure has shown, until the file closes", async () => {
+			// The failure's height, which happy-dom doesn't lay out.
+			const offsetHeight = Object.getOwnPropertyDescriptor(
+				HTMLElement.prototype,
+				"offsetHeight",
+			);
+			Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+				configurable: true,
+				get() {
+					return (this as HTMLElement).classList.contains(
+						"changes-context-failure",
+					)
+						? 72
+						: 0;
+				},
+			});
+			try {
+				serveRepo([NONE_STAGED]);
+				const { container, view } = await openAt(false, [
+					"Stage the change at line 1",
+					"Stage the change at line 3",
+				]);
+				const room = () =>
+					(
+						view().querySelector(".text-file-editor-surface") as HTMLElement
+					).style.getPropertyValue("--editor-foot-inset");
+				expect(room()).toBe("0px");
+				let answering = false;
+				goesSilent(
+					() => answering,
+					() => NONE_STAGED,
+				);
+				fireEvent.click(
+					screen.getByRole("button", { name: "Stage the change at line 1" }),
+				);
+				await waitFor(() => {
+					expect(contextFailure(view())).not.toBeNull();
+				});
+				expect(room()).toBe("72px");
+
+				// The failure goes, and the room stays.
+				answering = true;
+				fireEvent.click(
+					within(view()).getByRole("button", { name: "Try again" }),
+				);
+				await waitFor(() => {
+					expect(contextFailure(view())).toBeNull();
+				});
+				expect(room()).toBe("72px");
+
+				// Until the file closes.
+				fireEvent.click(backButton(container));
+				await waitFor(() => {
+					expect(listShown(container)).toBe(true);
+				});
+				const row = screen
+					.getByLabelText("Stage app.ts")
+					.closest(".changes-file-row");
+				fireEvent.click(row?.querySelector(".changes-file-entry") as Element);
+				await waitFor(() => {
+					expect(strips(view()).length).toBe(2);
+				});
+				expect(room()).toBe("0px");
+			} finally {
+				if (offsetHeight) {
+					Object.defineProperty(
+						HTMLElement.prototype,
+						"offsetHeight",
+						offsetHeight,
+					);
+				} else {
+					delete (HTMLElement.prototype as { offsetHeight?: number })
+						.offsetHeight;
+				}
+			}
 		});
 	});
 });
@@ -4369,5 +5051,183 @@ describe("a directory without git", () => {
 			expect(treeNames(container)).toEqual(["src", "a.ts", "README.md"]);
 		});
 		expect(screen.getByTestId("location-search").textContent).toBe("");
+	});
+});
+
+describe("when the server doesn't answer", () => {
+	const timings = { ...answerTimings };
+	const MODIFIED: StatusFile[] = [
+		{ path: "app.ts", status: "modified", staged: false },
+	];
+
+	beforeEach(() => {
+		answerTimings.probeAfterMs = 20;
+		answerTimings.probeLimitMs = 20;
+	});
+
+	afterEach(() => {
+		Object.assign(answerTimings, timings);
+	});
+
+	// A request that is never answered, as one to a computer that has gone
+	// to sleep, though it stops when aborted, as fetch does.
+	function unanswered(init?: RequestInit): Promise<Response> {
+		return new Promise((_resolve, reject) => {
+			init?.signal?.addEventListener("abort", () =>
+				reject(new DOMException("The operation was aborted.", "AbortError")),
+			);
+		});
+	}
+
+	/**
+	 * Answers the status with `files` while `answering()` holds, and
+	 * otherwise leaves it and every write and health check unanswered.
+	 * Counts the status reads.
+	 */
+	function mockServer(answering: () => boolean) {
+		const reads = { status: 0 };
+		globalThis.fetch = mock(
+			(input: string | URL | Request, init?: RequestInit) => {
+				const url = String(input);
+				if (url.includes("/api/git/status")) {
+					reads.status += 1;
+					return answering()
+						? Promise.resolve(json({ files: MODIFIED }))
+						: unanswered(init);
+				}
+				return unanswered(init);
+			},
+		) as unknown as typeof fetch;
+		return reads;
+	}
+
+	test("says in place of the list that the server couldn't be reached, and loads it from Try again", async () => {
+		let answering = false;
+		mockServer(() => answering);
+		renderFilesPage();
+
+		await screen.findByText("Couldn't reach the Rift server");
+		expect(
+			screen.getByText(
+				"The computer running Rift may be asleep or off the tailnet",
+			),
+		).toBeDefined();
+		expect(screen.queryByText("Loading...")).toBeNull();
+		expect(screen.queryByText("Working tree clean")).toBeNull();
+
+		answering = true;
+		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+		await screen.findByText("app.ts");
+		expect(screen.queryByText("Couldn't reach the Rift server")).toBeNull();
+	});
+
+	// The poll reads the list every 3 seconds, so these wait for it.
+	const POLL_WAIT = { timeout: 5000 };
+
+	test("brings the list back with its poll once the server answers again, with no tap", async () => {
+		let answering = false;
+		mockServer(() => answering);
+		renderFilesPage();
+		await screen.findByText("Couldn't reach the Rift server");
+
+		answering = true;
+
+		await screen.findByText("app.ts", {}, POLL_WAIT);
+		expect(screen.queryByText("Couldn't reach the Rift server")).toBeNull();
+	}, 10000);
+
+	test("gives up on a status whose body stops arriving, and the poll then brings the list back", async () => {
+		// The first status's headers come, then half its body, then nothing,
+		// as from a computer that goes to sleep mid-answer, though the server
+		// goes on answering its health.
+		let stalls = true;
+		const reads = { status: 0 };
+		globalThis.fetch = mock((input: string | URL | Request) => {
+			const url = String(input);
+			if (!url.includes("/api/git/status")) {
+				return Promise.resolve(json({ status: "ok" }));
+			}
+			reads.status += 1;
+			if (!stalls) return Promise.resolve(json({ files: MODIFIED }));
+			const body = JSON.stringify({ files: MODIFIED });
+			return Promise.resolve(
+				new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.enqueue(
+								new TextEncoder().encode(body.slice(0, body.length >> 1)),
+							);
+						},
+					}),
+					{ headers: { "Server-Timing": "app;dur=1.0" } },
+				),
+			);
+		}) as unknown as typeof fetch;
+		renderFilesPage();
+
+		await screen.findByText("Couldn't reach the Rift server");
+		expect(screen.queryByText("Loading...")).toBeNull();
+
+		// The poll is not held up behind the read that stalled.
+		stalls = false;
+		await screen.findByText("app.ts", {}, POLL_WAIT);
+		expect(reads.status).toBe(2);
+	}, 10000);
+
+	test("says the list couldn't be loaded, not that the tree is clean, when the server refuses it", async () => {
+		globalThis.fetch = mock(() =>
+			Promise.resolve(
+				json({ error: { code: "GIT_ERROR", message: "git failed" } }, 500),
+			),
+		) as unknown as typeof fetch;
+		renderFilesPage();
+
+		await screen.findByText("Couldn't load files");
+		expect(screen.queryByText("Working tree clean")).toBeNull();
+		expect(screen.getByRole("alert").textContent).toContain("git failed");
+	});
+
+	test("keeps the list as last read while the server doesn't answer, and says so in place of the refresh time", async () => {
+		let answering = true;
+		mockServer(() => answering);
+		const { container } = renderFilesPage();
+		await screen.findByText("app.ts");
+
+		answering = false;
+		fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+
+		await screen.findByText("Couldn't reach the Rift server");
+		expect(screen.getByText("app.ts")).toBeDefined();
+		expect(
+			container.querySelector(".changes-refresh-button--spinning"),
+		).toBeNull();
+
+		answering = true;
+		fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+		await screen.findByText(/Last refreshed/);
+	});
+
+	test("says a stage may or may not have been made when it gets no answer, and reads the list afresh", async () => {
+		const reads = mockServer(() => true);
+		renderFilesPage(["/files"], { writesAllowed: true });
+		const stage = await screen.findByRole("button", { name: "Stage app.ts" });
+		const before = reads.status;
+
+		fireEvent.click(stage);
+
+		await waitFor(() => {
+			expect(screen.getByRole("alert").textContent).toContain(
+				WRITE_UNANSWERED_MESSAGE,
+			);
+		});
+		await waitFor(() => {
+			expect(reads.status).toBe(before + 1);
+		});
+		expect(
+			screen
+				.getByRole("button", { name: "Stage app.ts" })
+				.hasAttribute("disabled"),
+		).toBe(false);
 	});
 });

@@ -1,6 +1,10 @@
 import { ChevronDown, ChevronRight, FolderGit2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import {
+	LoadFailure,
+	type LoadFailureReason,
+} from "../components/LoadFailure.tsx";
 import { useApi } from "../hooks/useApi.ts";
 import { useSession } from "../contexts/SessionContext.tsx";
 import { readStringArray, writeStringArray } from "../storage.ts";
@@ -15,10 +19,6 @@ interface RepoGroup {
 	label: string;
 	repos: RepoEntry[];
 }
-
-// "refused" is a response the server sent, whose reason the error banner
-// shows; "unreachable" is no response at all.
-type LoadFailure = "refused" | "unreachable";
 
 const COLLAPSED_ROOTS_KEY = "rift:collapsed-roots";
 const RECENTS_SHOWN = 5;
@@ -79,7 +79,7 @@ export function DashboardPage() {
 	const navigate = useNavigate();
 	const [repos, setRepos] = useState<RepoEntry[]>([]);
 	const [loading, setLoading] = useState(true);
-	const [failure, setFailure] = useState<LoadFailure | null>(null);
+	const [failure, setFailure] = useState<LoadFailureReason | null>(null);
 	const [collapsedRoots, setCollapsedRoots] = useState<string[]>(() =>
 		readStringArray(COLLAPSED_ROOTS_KEY),
 	);
@@ -88,18 +88,19 @@ export function DashboardPage() {
 	const fetchRepos = useCallback(async () => {
 		setLoading(true);
 		setFailure(null);
-		let refused = false;
+		// A refusal's reason shows in the error banner. A request with no
+		// answer, as when the device has dropped off the tailnet, says so in
+		// place of the list.
+		let failed: LoadFailureReason = "refused";
 		const data = await request<{ repos: RepoEntry[] }>("/api/repos", {
-			onError: () => {
-				refused = true;
+			onUnreachable: (reason) => {
+				failed = reason;
 			},
 		});
 		if (data) {
 			setRepos(data.repos);
 		} else {
-			// A request that got no response at all, as when the device has
-			// dropped off the tailnet, fails without calling onError.
-			setFailure(refused ? "refused" : "unreachable");
+			setFailure(failed);
 		}
 		setLoading(false);
 	}, [request]);
@@ -155,25 +156,11 @@ export function DashboardPage() {
 					<div className="dashboard-message">Loading repositories...</div>
 				)}
 				{!loading && failure && (
-					<div className="dashboard-empty">
-						{failure === "unreachable" ? (
-							<>
-								<p>Couldn't reach the Rift server</p>
-								<p className="dashboard-empty-hint">
-									Check that Tailscale is connected on this device
-								</p>
-							</>
-						) : (
-							<p>Couldn't load repositories</p>
-						)}
-						<button
-							type="button"
-							className="dashboard-retry"
-							onClick={fetchRepos}
-						>
-							Try again
-						</button>
-					</div>
+					<LoadFailure
+						failure={failure}
+						what="repositories"
+						onRetry={fetchRepos}
+					/>
 				)}
 				{!loading && !failure && repos.length === 0 && (
 					<div className="dashboard-empty">

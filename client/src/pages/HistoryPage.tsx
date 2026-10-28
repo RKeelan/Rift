@@ -1,9 +1,13 @@
 import { ArrowLeft, ChevronDown, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { apiUrl } from "../apiUrl.ts";
 import { DiffViewer } from "../components/DiffViewer.tsx";
 import { useErrorBanner } from "../components/ErrorBanner.tsx";
+import {
+	LoadFailure,
+	type LoadFailureReason,
+} from "../components/LoadFailure.tsx";
 import { useSession } from "../contexts/SessionContext.tsx";
+import { NoAnswerError, serverFetch } from "../serverFetch.ts";
 import "./HistoryPage.css";
 
 interface Commit {
@@ -66,6 +70,12 @@ function formatRelativeDate(isoDate: string): string {
 	return `${years}y ago`;
 }
 
+// Why a read failed: for want of an answer, which the screen says in place of
+// what it would show, or refused, whose reason the error banner shows.
+function failureOf(err: unknown): LoadFailureReason {
+	return err instanceof NoAnswerError ? err.reason : "refused";
+}
+
 function StatusBadge({ status }: { status: string }) {
 	const label = STATUS_LABELS[status] ?? status;
 	const className =
@@ -97,9 +107,21 @@ export function HistoryPage() {
 		hash: string;
 		path: string;
 	} | null>(null);
+	// The file whose diff was last asked for, as it was asked for, so an
+	// answer that comes after the view has left it, or asked for it again,
+	// shows nothing.
+	const selectedFileRef = useRef<object | null>(null);
 	const [diff, setDiff] = useState<string | null>(null);
 	const [diffTruncated, setDiffTruncated] = useState(false);
 	const [diffLoading, setDiffLoading] = useState(false);
+	// Why the first page of the log, an opened commit's files, or a file's
+	// diff could not be read, each shown in place of what it would show.
+	const [logFailure, setLogFailure] = useState<LoadFailureReason | null>(null);
+	const [expandedFailure, setExpandedFailure] =
+		useState<LoadFailureReason | null>(null);
+	const [diffFailure, setDiffFailure] = useState<LoadFailureReason | null>(
+		null,
+	);
 	const abortRef = useRef<AbortController | null>(null);
 
 	useEffect(() => {
@@ -118,7 +140,15 @@ export function HistoryPage() {
 				setLoadingMore(true);
 			} else {
 				setLoading(true);
+				setLogFailure(null);
 			}
+
+			// The first page's failure shows in place of the list, and a later
+			// page's in the error banner, with the list left as it is.
+			const fail = (failure: LoadFailureReason, message: string) => {
+				if (append || failure === "refused") showError(message);
+				if (!append) setLogFailure(failure);
+			};
 
 			try {
 				const params = new URLSearchParams({
@@ -126,7 +156,7 @@ export function HistoryPage() {
 					limit: String(PAGE_SIZE),
 					offset: String(offset),
 				});
-				const res = await fetch(apiUrl(`/api/git/log?${params}`), {
+				const res = await serverFetch(`/api/git/log?${params}`, {
 					signal: controller.signal,
 				});
 
@@ -145,12 +175,18 @@ export function HistoryPage() {
 						setNotGitRepo(true);
 						setCommits([]);
 					} else {
-						showError(body?.error?.message ?? `Request failed (${res.status})`);
+						fail(
+							"refused",
+							body?.error?.message ?? `Request failed (${res.status})`,
+						);
 					}
 				}
 			} catch (err) {
 				if (err instanceof DOMException && err.name === "AbortError") return;
-				showError(err instanceof Error ? err.message : "Network error");
+				fail(
+					failureOf(err),
+					err instanceof Error ? err.message : "Network error",
+				);
 			}
 
 			setLoading(false);
@@ -163,12 +199,49 @@ export function HistoryPage() {
 		fetchLog(0, false);
 	}, [fetchLog]);
 
+	const reloadLog = useCallback(() => {
+		fetchLog(0, false);
+	}, [fetchLog]);
+
 	const handleLoadMore = useCallback(() => {
 		fetchLog(commits.length, true);
 	}, [fetchLog, commits.length]);
 
-	const handleToggleCommit = useCallback(
+	const fetchCommitFiles = useCallback(
 		async (hash: string) => {
+			setExpandedFiles([]);
+			setExpandedFailure(null);
+			setExpandedLoading(true);
+
+			try {
+				const res = await serverFetch(
+					`/api/git/commit/${encodeURIComponent(hash)}?repo=${encodeURIComponent(repoName as string)}`,
+				);
+				if (expandedHashRef.current !== hash) return;
+				if (res.ok) {
+					const data: CommitDetailResponse = await res.json();
+					setExpandedFiles(data.files);
+				} else {
+					const body = await res.json().catch(() => null);
+					showError(body?.error?.message ?? `Request failed (${res.status})`);
+					setExpandedFailure("refused");
+				}
+			} catch (err) {
+				if (expandedHashRef.current !== hash) return;
+				const failure = failureOf(err);
+				if (failure === "refused") {
+					showError(err instanceof Error ? err.message : "Network error");
+				}
+				setExpandedFailure(failure);
+			}
+
+			setExpandedLoading(false);
+		},
+		[showError, repoName],
+	);
+
+	const handleToggleCommit = useCallback(
+		(hash: string) => {
 			if (expandedHashRef.current === hash) {
 				setExpandedHash(null);
 				expandedHashRef.current = null;
@@ -178,37 +251,18 @@ export function HistoryPage() {
 
 			setExpandedHash(hash);
 			expandedHashRef.current = hash;
-			setExpandedFiles([]);
-			setExpandedLoading(true);
-
-			try {
-				const res = await fetch(
-					apiUrl(
-						`/api/git/commit/${encodeURIComponent(hash)}?repo=${encodeURIComponent(repoName as string)}`,
-					),
-				);
-				if (expandedHashRef.current !== hash) return;
-				if (res.ok) {
-					const data: CommitDetailResponse = await res.json();
-					setExpandedFiles(data.files);
-				} else {
-					const body = await res.json().catch(() => null);
-					showError(body?.error?.message ?? `Request failed (${res.status})`);
-				}
-			} catch (err) {
-				if (expandedHashRef.current !== hash) return;
-				showError(err instanceof Error ? err.message : "Network error");
-			}
-
-			setExpandedLoading(false);
+			void fetchCommitFiles(hash);
 		},
-		[showError, repoName],
+		[fetchCommitFiles],
 	);
 
 	const handleSelectFile = useCallback(
 		async (hash: string, filePath: string) => {
-			setSelectedFile({ hash, path: filePath });
+			const selection = { hash, path: filePath };
+			selectedFileRef.current = selection;
+			setSelectedFile(selection);
 			setDiffLoading(true);
+			setDiffFailure(null);
 			setDiff(null);
 			setDiffTruncated(false);
 
@@ -217,9 +271,10 @@ export function HistoryPage() {
 					repo: repoName as string,
 					path: filePath,
 				});
-				const res = await fetch(
-					apiUrl(`/api/git/commit/${encodeURIComponent(hash)}/diff?${params}`),
+				const res = await serverFetch(
+					`/api/git/commit/${encodeURIComponent(hash)}/diff?${params}`,
 				);
+				if (selectedFileRef.current !== selection) return;
 				if (res.ok) {
 					const data: DiffResponse = await res.json();
 					setDiff(data.diff);
@@ -227,9 +282,15 @@ export function HistoryPage() {
 				} else {
 					const body = await res.json().catch(() => null);
 					showError(body?.error?.message ?? `Request failed (${res.status})`);
+					setDiffFailure("refused");
 				}
 			} catch (err) {
-				showError(err instanceof Error ? err.message : "Network error");
+				if (selectedFileRef.current !== selection) return;
+				const failure = failureOf(err);
+				if (failure === "refused") {
+					showError(err instanceof Error ? err.message : "Network error");
+				}
+				setDiffFailure(failure);
 			}
 
 			setDiffLoading(false);
@@ -238,6 +299,7 @@ export function HistoryPage() {
 	);
 
 	const handleBackFromDiff = useCallback(() => {
+		selectedFileRef.current = null;
 		setSelectedFile(null);
 		setDiff(null);
 		setDiffTruncated(false);
@@ -265,6 +327,15 @@ export function HistoryPage() {
 					{diffLoading && (
 						<div className="history-message">Loading diff...</div>
 					)}
+					{!diffLoading && diffFailure && (
+						<LoadFailure
+							failure={diffFailure}
+							what="the diff"
+							onRetry={() => {
+								void handleSelectFile(selectedFile.hash, selectedFile.path);
+							}}
+						/>
+					)}
 					{!diffLoading && diff !== null && diff.length === 0 && (
 						<div className="history-message">No diff available</div>
 					)}
@@ -291,15 +362,24 @@ export function HistoryPage() {
 			<div className="history-list">
 				{loading && <div className="history-message">Loading...</div>}
 
+				{!loading && logFailure && (
+					<LoadFailure
+						failure={logFailure}
+						what="history"
+						onRetry={reloadLog}
+					/>
+				)}
+
 				{!loading && notGitRepo && (
 					<div className="history-error">Not a git repository</div>
 				)}
 
-				{!loading && !notGitRepo && commits.length === 0 && (
+				{!loading && !logFailure && !notGitRepo && commits.length === 0 && (
 					<div className="history-message">No commits yet</div>
 				)}
 
 				{!loading &&
+					!logFailure &&
 					!notGitRepo &&
 					commits.map((commit) => (
 						<div key={commit.hash} className="history-commit">
@@ -340,11 +420,23 @@ export function HistoryPage() {
 											Loading files...
 										</div>
 									)}
-									{!expandedLoading && expandedFiles.length === 0 && (
-										<div className="history-message history-message--inline">
-											No changed files
-										</div>
+									{!expandedLoading && expandedFailure && (
+										<LoadFailure
+											failure={expandedFailure}
+											what="the commit's files"
+											onRetry={() => {
+												void fetchCommitFiles(commit.hash);
+											}}
+											compact
+										/>
 									)}
+									{!expandedLoading &&
+										!expandedFailure &&
+										expandedFiles.length === 0 && (
+											<div className="history-message history-message--inline">
+												No changed files
+											</div>
+										)}
 									{!expandedLoading &&
 										expandedFiles.map((file) => (
 											<button
@@ -374,16 +466,20 @@ export function HistoryPage() {
 						</div>
 					))}
 
-				{!loading && !notGitRepo && hasMore && commits.length > 0 && (
-					<button
-						type="button"
-						className="history-load-more"
-						onClick={handleLoadMore}
-						disabled={loadingMore}
-					>
-						{loadingMore ? "Loading..." : "Load more"}
-					</button>
-				)}
+				{!loading &&
+					!logFailure &&
+					!notGitRepo &&
+					hasMore &&
+					commits.length > 0 && (
+						<button
+							type="button"
+							className="history-load-more"
+							onClick={handleLoadMore}
+							disabled={loadingMore}
+						>
+							{loadingMore ? "Loading..." : "Load more"}
+						</button>
+					)}
 			</div>
 		</div>
 	);

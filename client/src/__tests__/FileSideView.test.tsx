@@ -260,6 +260,10 @@ const sideProps = {
 	onStaged: () => {},
 	onUntrackedStaged: () => {},
 	onUnstaged: () => {},
+	onUnanswered: () => {},
+	rereading: false,
+	rereadFailure: null,
+	asking: false,
 	onReload: () => {},
 	onDirtyChange: () => {},
 };
@@ -468,6 +472,10 @@ describe("the change context through a stage's refetch", () => {
 			onStaged: () => {},
 			onUntrackedStaged: () => {},
 			onUnstaged: () => {},
+			onUnanswered: () => {},
+			rereading: false,
+			rereadFailure: null,
+			asking: false,
 			onReload: () => {},
 			onDirtyChange: () => {},
 		};

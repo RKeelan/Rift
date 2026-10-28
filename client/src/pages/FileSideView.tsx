@@ -1,5 +1,4 @@
-import { useEffect, useState } from "react";
-import { apiUrl } from "../apiUrl.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	type ChangedFile,
 	type DiffAnswer,
@@ -10,6 +9,12 @@ import {
 	type SavedContext,
 	TextFileEditor,
 } from "../components/TextFileEditor.tsx";
+import { LoadFailure } from "../components/LoadFailure.tsx";
+import {
+	NoAnswerError,
+	type NoAnswerReason,
+	serverFetch,
+} from "../serverFetch.ts";
 
 export type FileStatus =
 	| "added"
@@ -154,7 +159,7 @@ export function openFile(
 					});
 					if (file.untracked) params.set("untracked", "true");
 					try {
-						const res = await fetch(apiUrl(`/api/git/open?${params}`), {
+						const res = await serverFetch(`/api/git/open?${params}`, {
 							signal: controller.signal,
 						});
 						return res.ok ? ((await res.json()) as OpenAnswer) : null;
@@ -193,6 +198,19 @@ function openedPart<P extends OpenPart>(
 	}
 	if (opened.answer === undefined) return opened.late ? null : "pending";
 	return opened.answer?.[part] ?? null;
+}
+
+/**
+ * One side's change context as the editor takes it: the copy compared
+ * against, git's diff, and whether either is loading, and, while a part
+ * still out got no answer from the server, why.
+ */
+interface ChangeContext {
+	comparisonContent: string | undefined;
+	diff: string | null;
+	diffExact: boolean;
+	diffLoading: boolean;
+	unreachable?: NoAnswerReason;
 }
 
 interface ChangeContextOptions {
@@ -342,7 +360,7 @@ export function useChangeContext({
 	savedDiff,
 	opened,
 	showError,
-}: ChangeContextOptions) {
+}: ChangeContextOptions): ChangeContext {
 	// The last answer to a request for the copy of the file that this side
 	// compares against, kept with the request it answers, as git's diff is:
 	// its text, null when git has no copy of it, or undefined when it is too
@@ -358,6 +376,14 @@ export function useChangeContext({
 		request: string;
 		diff: string | null;
 		exact: boolean;
+	} | null>(null);
+	// The last request for the copy or the diff that got no answer from the
+	// server, and why. It leaves its part unanswered, so the side goes on
+	// handing over the context it last had in full, as it does while a
+	// request is out, until a reload asks again.
+	const [noAnswer, setNoAnswer] = useState<{
+		request: string;
+		reason: NoAnswerReason;
 	} | null>(null);
 	// A deleted file decorates straight from its content, and an untracked one
 	// compares against nothing. Every other side compares against the same
@@ -435,7 +461,7 @@ export function useChangeContext({
 					staged: String(staged),
 					_refresh: String(comparisonKey),
 				});
-				const res = await fetch(apiUrl(`/api/git/base-content?${params}`), {
+				const res = await serverFetch(`/api/git/base-content?${params}`, {
 					signal: controller.signal,
 				});
 				if (!res.ok) {
@@ -451,6 +477,10 @@ export function useChangeContext({
 				answer(await res.text());
 			} catch (err) {
 				if (err instanceof DOMException && err.name === "AbortError") {
+					return;
+				}
+				if (err instanceof NoAnswerError) {
+					setNoAnswer({ request: baseRequest, reason: err.reason });
 					return;
 				}
 				showError(err instanceof Error ? err.message : "Network error");
@@ -596,7 +626,7 @@ export function useChangeContext({
 					_refresh: diffKey,
 				});
 				if (diffKind === "untracked") params.set("untracked", "true");
-				const res = await fetch(apiUrl(`/api/git/diff?${params}`), {
+				const res = await serverFetch(`/api/git/diff?${params}`, {
 					signal: controller.signal,
 				});
 				if (!res.ok) {
@@ -614,6 +644,10 @@ export function useChangeContext({
 				});
 			} catch (err) {
 				if (err instanceof DOMException && err.name === "AbortError") {
+					return;
+				}
+				if (err instanceof NoAnswerError) {
+					setNoAnswer({ request: diffRequest, reason: err.reason });
 					return;
 				}
 				showError(err instanceof Error ? err.message : "Network error");
@@ -685,19 +719,31 @@ export function useChangeContext({
 	) {
 		setHeld({ side, comparisonContent, diff, diffExact });
 	}
+	const hasContext = held !== null && held.side === side;
+
+	// Why a part of the context still out got no answer, if one didn't. The
+	// side keeps the context it had, if any, and says so over it.
+	const unreachable =
+		noAnswer !== null &&
+		(noAnswer.request === baseRequest || noAnswer.request === diffRequest)
+			? { unreachable: noAnswer.reason }
+			: {};
+
 	if (loading) {
-		return held !== null && held.side === side
+		return hasContext
 			? {
 					comparisonContent: held.comparisonContent,
 					diff: held.diff,
 					diffExact: held.diffExact,
 					diffLoading: true,
+					...unreachable,
 				}
 			: {
 					comparisonContent: undefined,
 					diff: null,
 					diffExact: true,
 					diffLoading: true,
+					...unreachable,
 				};
 	}
 
@@ -733,6 +779,19 @@ export interface FileSideViewProps extends ChangeContextOptions {
 	// Called when the editor stages an untracked file whole.
 	onUntrackedStaged: (files: ChangedFile[]) => void;
 	onUnstaged: (files: ChangedFile[], context?: FileContext) => void;
+	// Reads afresh what a stage or unstage the server didn't answer may have
+	// changed, which the side then takes in place. Called by the editor when
+	// one gets no answer, and by Try again.
+	onUnanswered: () => void;
+	// Whether that reread is out, and why it got no answer, if it didn't.
+	// The side keeps what it shows meanwhile, with neither its changes nor
+	// the whole file offered to stage or unstage.
+	rereading: boolean;
+	rereadFailure: NoAnswerReason | null;
+	// Whether the page is asking before unsaved edits are discarded, which
+	// floats where the side says it couldn't reach the server, and takes its
+	// place meanwhile.
+	asking: boolean;
 	onReload: () => void;
 	onDirtyChange: (dirty: boolean) => void;
 }
@@ -754,13 +813,49 @@ export function FileSideView({
 	onStaged,
 	onUntrackedStaged,
 	onUnstaged,
+	onUnanswered,
+	rereading,
+	rereadFailure,
+	asking,
 	onReload,
 	onDirtyChange,
 	...context
 }: FileSideViewProps) {
 	const { repoName, path, staged, status } = context;
-	const { comparisonContent, diff, diffExact, diffLoading } =
+	const { comparisonContent, diff, diffExact, diffLoading, unreachable } =
 		useChangeContext(context);
+	// While the page rereads what a write without an answer may have changed,
+	// or after that or the side's own reads got no answer, what the side
+	// shows may be out of date, so neither its changes nor the whole file can
+	// be staged or unstaged from it.
+	const failure = rereadFailure ?? unreachable ?? null;
+	const unanswered = rereading || failure !== null;
+	const contextUncertain = diffLoading || unanswered;
+	// The failure floats over the foot of the editor, which leaves as much
+	// room under its text, so nothing it covers is out of reach. The room
+	// stays until the file closes, even while the failure gives way to the
+	// question before unsaved edits are discarded, or after Try again, so
+	// that the text never moves when the failure goes.
+	const failureShown = failure !== null && !asking;
+	const failureRef = useRef<HTMLDivElement>(null);
+	const [footRoom, setFootRoom] = useState({ path, height: 0 });
+	if (footRoom.path !== path) setFootRoom({ path, height: 0 });
+	useLayoutEffect(() => {
+		const element = failureRef.current;
+		if (!failureShown || element === null) return;
+		const measure = () =>
+			setFootRoom((room) =>
+				element.offsetHeight > room.height
+					? { ...room, height: element.offsetHeight }
+					: room,
+			);
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [failureShown]);
+	const footInset = footRoom.path === path ? footRoom.height : 0;
 	// The staged side shows the index's text, which a stage or unstage
 	// answers with, so the side takes it in place of reading it again.
 	const answered = answerFor(
@@ -777,11 +872,24 @@ export function FileSideView({
 		shownPart(staged, status),
 	);
 
+	// A side whose changes the server didn't answer for keeps those it had,
+	// and says so over the foot of the editor, so nothing moves. Trying again
+	// reads them afresh, with the repo's changes.
 	return (
 		<div
 			className={`changes-editor-view${active ? "" : " changes-editor-view--hidden"}`}
 			inert={!active}
 		>
+			{failureShown && (
+				<div className="changes-context-failure" ref={failureRef}>
+					<LoadFailure
+						failure={failure}
+						what="the file's changes"
+						onRetry={onUnanswered}
+						compact
+					/>
+				</div>
+			)}
 			{status === "deleted" ? (
 				<TextFileEditor
 					changeType="deleted"
@@ -790,6 +898,7 @@ export function FileSideView({
 					staged={staged}
 					deleted
 					openedText={openedText}
+					wholeFileHeld={unanswered}
 					fileAction={fileAction(
 						staged ? "Unstage deletion" : "Stage deletion",
 					)}
@@ -801,7 +910,7 @@ export function FileSideView({
 				<TextFileEditor
 					comparisonContent={comparisonContent}
 					changeDiff={diff}
-					changeDiffLoading={diffLoading}
+					changeDiffLoading={contextUncertain}
 					changeType={status}
 					filePath={path}
 					repo={repoName}
@@ -814,7 +923,10 @@ export function FileSideView({
 					hidden={!active}
 					askForHead={askForHead}
 					onUnstaged={onUnstaged}
+					onUnanswered={onUnanswered}
+					footInset={footInset}
 					onReload={onReload}
+					wholeFileHeld={unanswered}
 					fileAction={fileAction("Unstage file")}
 					onBack={onBack}
 					backLabel="Back to file list"
@@ -824,7 +936,7 @@ export function FileSideView({
 				<TextFileEditor
 					comparisonContent={comparisonContent}
 					changeDiff={diff}
-					changeDiffLoading={diffLoading}
+					changeDiffLoading={contextUncertain}
 					changeDiffExact={diffExact}
 					changeType={status}
 					filePath={path}
@@ -836,8 +948,11 @@ export function FileSideView({
 					onSaved={onSaved}
 					onStaged={onStaged}
 					onFileStaged={onUntrackedStaged}
+					onUnanswered={onUnanswered}
+					footInset={footInset}
 					onReload={onReload}
 					onDirtyChange={onDirtyChange}
+					wholeFileHeld={unanswered}
 					fileAction={
 						status === "untracked" ? undefined : fileAction("Stage file")
 					}

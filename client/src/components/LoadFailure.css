@@ -1,0 +1,43 @@
+.load-failure {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 4rem 2rem;
+	text-align: center;
+}
+
+.load-failure--compact {
+	padding: 0.75rem 1rem;
+}
+
+.load-failure p {
+	color: var(--color-text-secondary);
+	margin: 0 0 0.75rem;
+	font-size: 1rem;
+}
+
+.load-failure-hint {
+	font-size: 0.9375rem;
+}
+
+.load-failure-retry {
+	min-height: 48px;
+	margin-top: 0.5rem;
+	padding: 0 1.5rem;
+	background: none;
+	border: 1px solid var(--color-primary);
+	border-radius: 8px;
+	color: var(--color-primary);
+	font-size: 1rem;
+	cursor: pointer;
+}
+
+.load-failure--compact .load-failure-retry {
+	margin-top: 0;
+}
+
+.load-failure-retry:focus-visible {
+	outline: 2px solid var(--color-primary);
+	outline-offset: 2px;
+}

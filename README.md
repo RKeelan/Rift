@@ -54,6 +54,12 @@ Rift lists and serves only the repositories that are immediate children of a roo
 bun run tailscale && bun run prod
 ```
 
+### When the server can't be reached
+
+An installed app opens from its cached copy even when the server can't be reached, as when the computer running Rift is asleep or off the tailnet, Rift isn't running there, or Tailscale is off on the phone. Each screen then says so in place of what it would show, suggests what to check, and offers Try again. The client gives up on a request when it fails before any answer comes, when a proxy such as `tailscale serve` answers 502, 503 or 504 without Rift's `Server-Timing` header, or when the request has waited 2 seconds and the server then fails to answer `/api/health` within 5. `/api/health` does no work, so a slow endpoint on a server that still answers, such as History reading a commit of thousands of files on a loaded machine, is waited on however long git takes. Rift writes each answer whole once its work is done, so an answer whose body then brings nothing for 7 seconds is given up on too. A Files list already shown stays as it was last read, and says in place of its refresh time that the server couldn't be reached; its poll tries again every 3 seconds, so the list comes back by itself once the server answers. An open file whose changes the server didn't answer for keeps showing those it last had, with neither its changes nor the whole file offered to stage or unstage, and says so just above its bar, with Try again. From then until the file closes, the editor leaves that much room under its last line, and keeps the cursor clear of it.
+
+A write the server didn't answer may have been made all the same, since giving up on a request doesn't stop the server. The client says so in the error banner, and reads afresh what the write may have changed: the list after a stage, unstage or commit, and, after a stage or unstage from the editor, the file's changes and the index's copy of it, in one request, which it hands over in place, as it would the write's answer. After a save it reads the file, and takes the save as made if the file holds the text sent; until it knows, the save goes on, and Save is not offered again. Edits the save didn't make stay unsaved in the editor, and kept as a draft.
+
 ### Access control
 
 The server binds to `127.0.0.1` by default, and refuses to start if `HOST` names anything other than a loopback address: an address in `127.0.0.0/8`, `::1`, or `localhost`.

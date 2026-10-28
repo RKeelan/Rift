@@ -12,6 +12,7 @@ import {
 } from "@testing-library/react";
 import { type ReactNode, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ErrorBannerProvider } from "../components/ErrorBanner.tsx";
 import {
 	CONTEXT_WAIT_MS,
 	getChangeRegions,
@@ -22,6 +23,11 @@ import {
 	WRITES_UNKNOWN_LABEL,
 } from "../components/TextFileEditor.tsx";
 import { clearDraft, hashText, readDraft, writeDraft } from "../drafts.ts";
+import {
+	answerTimings,
+	SERVER_UNREACHABLE_MESSAGE,
+	WRITE_UNANSWERED_MESSAGE,
+} from "../serverFetch.ts";
 import { GIT_DIFF_CASES } from "./gitDiffCases.ts";
 
 // git's diff for "a\nb\nc\n" becoming "a\nB\nc\n".
@@ -1121,16 +1127,19 @@ describe("staging", () => {
 			});
 		}) as unknown as typeof fetch;
 
+		// Under the error banner, which says that a stage got no answer.
 		const { container } = render(
-			<TextFileEditor
-				filePath="notes.txt"
-				repo="test-repo"
-				comparisonContent={"a\nb\nc\n"}
-				changeDiff={B_MODIFIED_DIFF}
-				changeType="modified"
-				onStaged={() => {}}
-				{...props}
-			/>,
+			<ErrorBannerProvider>
+				<TextFileEditor
+					filePath="notes.txt"
+					repo="test-repo"
+					comparisonContent={"a\nb\nc\n"}
+					changeDiff={B_MODIFIED_DIFF}
+					changeType="modified"
+					onStaged={() => {}}
+					{...props}
+				/>
+			</ErrorBannerProvider>,
 		);
 		await waitFor(() => {
 			expect(container.querySelector(".cm-content")).not.toBeNull();
@@ -1334,7 +1343,7 @@ describe("staging", () => {
 			throw new TypeError("Failed to fetch");
 		}) as unknown as typeof fetch;
 		fireEvent.click(await enabledButton("Stage selection"));
-		await screen.findByText("Failed to fetch");
+		await screen.findByText(WRITE_UNANSWERED_MESSAGE);
 		expect(view.state.selection.eq(selection)).toBe(true);
 	});
 
@@ -6757,5 +6766,371 @@ describe("saving", () => {
 
 	test("keeps an LF file in LF", async () => {
 		expect(await editAndSave("alpha\nbeta\n")).toBe("new line\nalpha\nbeta\n");
+	});
+});
+
+describe("when the server doesn't answer", () => {
+	const originalFetch = globalThis.fetch;
+	const timings = { ...answerTimings };
+
+	beforeEach(() => {
+		answerTimings.probeAfterMs = 20;
+		answerTimings.probeLimitMs = 20;
+		globalThis.localStorage.clear();
+	});
+
+	afterEach(() => {
+		cleanup();
+		globalThis.fetch = originalFetch;
+		Object.assign(answerTimings, timings);
+	});
+
+	// A request that is never answered, though it stops when aborted, as a
+	// request to a computer that has gone to sleep does.
+	function unanswered(init?: RequestInit): Promise<Response> {
+		return new Promise((_resolve, reject) => {
+			init?.signal?.addEventListener("abort", () =>
+				reject(new DOMException("The operation was aborted.", "AbortError")),
+			);
+		});
+	}
+
+	function file(text: string) {
+		return new Response(text, { headers: { "x-file-mtime-ms": "1" } });
+	}
+
+	// The editor in the app, under the error banner, which says that a write
+	// got no answer.
+	function renderInApp(editor: ReactNode) {
+		return render(<ErrorBannerProvider>{editor}</ErrorBannerProvider>);
+	}
+
+	// Whether the write's message shows in the banner, which floats over the
+	// page, rather than in the editor, where it would push the text down.
+	function saidInBanner(container: HTMLElement) {
+		return (
+			screen
+				.getByRole("alert")
+				.textContent?.includes(WRITE_UNANSWERED_MESSAGE) &&
+			container.querySelector(".text-file-editor-error") === null
+		);
+	}
+
+	test("says in place of the text that the server couldn't be reached, and loads it from Try again", async () => {
+		let answering = false;
+		globalThis.fetch = (async (_input: string, init?: RequestInit) =>
+			answering
+				? file("alpha\n")
+				: unanswered(init)) as unknown as typeof fetch;
+		const reloads: number[] = [];
+		const { container } = renderInApp(
+			<TextFileEditor
+				filePath="notes.md"
+				repo="test-repo"
+				onReload={() => reloads.push(1)}
+			/>,
+		);
+
+		await screen.findByText(SERVER_UNREACHABLE_MESSAGE);
+		expect(
+			screen.getByText(
+				"The computer running Rift may be asleep or off the tailnet",
+			),
+		).toBeDefined();
+		expect(screen.queryByText("Loading...")).toBeNull();
+
+		answering = true;
+		fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+		await waitFor(() => {
+			expect(container.querySelector(".cm-content")?.textContent).toBe("alpha");
+		});
+		expect(screen.queryByText(SERVER_UNREACHABLE_MESSAGE)).toBeNull();
+		// The page reads the file's changes afresh with it.
+		expect(reloads.length).toBe(1);
+	});
+
+	// Opens the file, read with `read`, and saves an edit to it with `save`,
+	// while the server's health answers with `health`.
+	async function renderAndEdit(
+		read: (init?: RequestInit) => Promise<Response>,
+		save: (init?: RequestInit) => Promise<Response>,
+		health: (init?: RequestInit) => Promise<Response> = unanswered,
+	) {
+		const saves: unknown[] = [];
+		globalThis.fetch = (async (input: string, init?: RequestInit) => {
+			if (init?.method === "PUT") {
+				saves.push(JSON.parse(init.body as string));
+				return save(init);
+			}
+			if (String(input).includes("/api/health")) return health(init);
+			return read(init);
+		}) as unknown as typeof fetch;
+		const calls: unknown[][] = [];
+		const rendered = renderInApp(
+			<TextFileEditor
+				filePath="notes.md"
+				repo="test-repo"
+				onSaved={(...args) => calls.push(args)}
+			/>,
+		);
+		await waitFor(() => {
+			expect(rendered.container.querySelector(".cm-content")).not.toBeNull();
+		});
+		const { EditorView } = await import("@codemirror/view");
+		const view = EditorView.findFromDOM(
+			rendered.container.querySelector(".cm-editor") as HTMLElement,
+		);
+		if (!view) throw new Error("editor view not found");
+		act(() => {
+			view.dispatch({ changes: { from: 0, insert: "x" } });
+		});
+		fireEvent.click(await enabledButton("Save"));
+		return { ...rendered, view, saves, calls };
+	}
+
+	test("keeps the edits when a save gets no answer, and takes the save as made once the file holds them", async () => {
+		let written = "alpha\n";
+		let releaseRead = () => {};
+		const readHeld = new Promise<void>((resolve) => {
+			releaseRead = resolve;
+		});
+		let reads = 0;
+		let asked = 0;
+		const { container, view, calls } = await renderAndEdit(
+			async () => {
+				reads += 1;
+				if (reads > 1) await readHeld;
+				// The file's modification time comes with it, as on a load.
+				return new Response(written, {
+					headers: { "x-file-mtime-ms": reads > 1 ? "2" : "1" },
+				});
+			},
+			(init) => {
+				// The server writes the file, but its answer never comes.
+				written = JSON.parse(init?.body as string).content;
+				return unanswered(init);
+			},
+			// The server stops answering while the save is out, and answers
+			// again while the file is read afresh.
+			async (init) => {
+				asked += 1;
+				return asked === 1 ? unanswered(init) : new Response("{}");
+			},
+		);
+
+		await screen.findByText(WRITE_UNANSWERED_MESSAGE);
+		expect(saidInBanner(container)).toBe(true);
+		expect(view.state.doc.toString()).toBe("xalpha\n");
+		expect(barStatus(container)).toBe("Unsaved changes");
+		// The save goes on while the file is read afresh.
+		expect(screen.getByRole("button", { name: "Saving..." })).toBeDefined();
+
+		await act(async () => {
+			releaseRead();
+		});
+		await waitFor(() => {
+			expect(barStatus(container)).toBe("");
+		});
+		expect(view.state.doc.toString()).toBe("xalpha\n");
+		expect(readDraft("test-repo", "notes.md")).toBeNull();
+		// The page reads the file's changes afresh.
+		expect(calls).toEqual([[]]);
+	});
+
+	test("offers Save again only once the file has been read afresh, so a second save cannot race the first", async () => {
+		let releaseRead = () => {};
+		const readHeld = new Promise<void>((resolve) => {
+			releaseRead = resolve;
+		});
+		let reads = 0;
+		const { container, saves } = await renderAndEdit(
+			async () => {
+				reads += 1;
+				if (reads > 1) await readHeld;
+				return file("alpha\n");
+			},
+			(init) => unanswered(init),
+			async (init) => (reads > 1 ? new Response("{}") : unanswered(init)),
+		);
+		await screen.findByText(WRITE_UNANSWERED_MESSAGE);
+
+		const action = container.querySelector(
+			".text-file-editor-action",
+		) as HTMLElement;
+		expect(action.textContent).toBe("Saving...");
+		expect(greyed(action)).toBe(true);
+		fireEvent.click(action);
+		expect(saves.length).toBe(1);
+
+		// The file doesn't hold the edits, so they stay unsaved, and Save is
+		// offered again.
+		await act(async () => {
+			releaseRead();
+		});
+		await enabledButton("Save");
+		expect(barStatus(container)).toBe("Unsaved changes");
+	});
+
+	test("takes no modification time from a file read afresh without one", async () => {
+		let written = "alpha\n";
+		let reads = 0;
+		let asked = 0;
+		const { container, saves } = await renderAndEdit(
+			async () => {
+				reads += 1;
+				return reads === 1 ? file(written) : new Response(written);
+			},
+			(init) => {
+				written = JSON.parse(init?.body as string).content;
+				return unanswered(init);
+			},
+			async (init) => {
+				asked += 1;
+				return asked === 1 ? unanswered(init) : new Response("{}");
+			},
+		);
+		await screen.findByText(WRITE_UNANSWERED_MESSAGE);
+		await waitFor(() => {
+			expect(barStatus(container)).toBe("");
+		});
+
+		// The save names the time the file was loaded with, not 0.
+		const { EditorView } = await import("@codemirror/view");
+		const view = EditorView.findFromDOM(
+			container.querySelector(".cm-editor") as HTMLElement,
+		);
+		act(() => {
+			view?.dispatch({ changes: { from: 0, insert: "y" } });
+		});
+		fireEvent.click(await enabledButton("Save"));
+		await waitFor(() => {
+			expect(saves.length).toBe(2);
+		});
+		expect((saves[1] as { expectedMtimeMs: number }).expectedMtimeMs).toBe(1);
+	});
+
+	test("keeps the edits unsaved, and as a draft, when the file doesn't hold them", async () => {
+		const { container, view, saves, calls } = await renderAndEdit(
+			async () => file("alpha\n"),
+			(init) => unanswered(init),
+		);
+
+		await screen.findByText(WRITE_UNANSWERED_MESSAGE);
+		expect(saidInBanner(container)).toBe(true);
+		await new Promise((resolve) => setTimeout(resolve, 650));
+		expect(view.state.doc.toString()).toBe("xalpha\n");
+		expect(barStatus(container)).toBe("Unsaved changes");
+		expect(readDraft("test-repo", "notes.md")?.text).toBe("xalpha\n");
+		expect(calls).toEqual([]);
+
+		// Saving again names the file as it was loaded.
+		fireEvent.click(await enabledButton("Save"));
+		await waitFor(() => {
+			expect(saves.length).toBe(2);
+		});
+		expect(saves[1]).toEqual(saves[0]);
+	});
+
+	test("has the page read the file's changes afresh when a stage gets no answer, and keeps the selection", async () => {
+		globalThis.fetch = (async (input: string, init?: RequestInit) =>
+			init?.method === "POST" || String(input).includes("/api/health")
+				? unanswered(init)
+				: file("a\nB\nc\n")) as unknown as typeof fetch;
+		const rereads: number[] = [];
+		const { container } = renderInApp(
+			<TextFileEditor
+				filePath="notes.txt"
+				repo="test-repo"
+				comparisonContent={"a\nb\nc\n"}
+				changeDiff={B_MODIFIED_DIFF}
+				changeType="modified"
+				onStaged={() => {}}
+				onUnanswered={() => rereads.push(1)}
+			/>,
+		);
+		await waitFor(() => {
+			expect(container.querySelector(".cm-content")).not.toBeNull();
+		});
+		const { EditorView } = await import("@codemirror/view");
+		const view = EditorView.findFromDOM(
+			container.querySelector(".cm-editor") as HTMLElement,
+		);
+		if (!view) throw new Error("editor view not found");
+		selectLines(view, 2);
+		const selection = view.state.selection;
+
+		fireEvent.click(await enabledButton("Stage selection"));
+
+		await screen.findByText(WRITE_UNANSWERED_MESSAGE);
+		expect(saidInBanner(container)).toBe(true);
+		expect(rereads.length).toBe(1);
+		expect(view.state.selection.eq(selection)).toBe(true);
+		expect(view.state.doc.toString()).toBe("a\nB\nc\n");
+	});
+
+	test("keeps the index's text, and has the page read afresh what an unstage with no answer may have changed", async () => {
+		const reads: string[] = [];
+		globalThis.fetch = (async (input: string, init?: RequestInit) => {
+			if (init?.method === "POST") return unanswered(init);
+			if (String(input).includes("/api/health")) return unanswered(init);
+			reads.push(String(input));
+			return new Response("a\nB\nc\n");
+		}) as unknown as typeof fetch;
+		const rereads: number[] = [];
+		const { container } = renderInApp(
+			<TextFileEditor
+				filePath="notes.txt"
+				repo="test-repo"
+				comparisonContent={"a\nb\nc\n"}
+				changeDiff={B_MODIFIED_DIFF}
+				changeType="modified"
+				staged
+				onUnstaged={() => {}}
+				onUnanswered={() => rereads.push(1)}
+			/>,
+		);
+		await waitFor(() => {
+			expect(container.querySelector(".cm-content")).not.toBeNull();
+		});
+		const { EditorView } = await import("@codemirror/view");
+		const editorElement = container.querySelector(".cm-editor") as HTMLElement;
+		const view = EditorView.findFromDOM(editorElement);
+		if (!view) throw new Error("editor view not found");
+		selectLines(view, 2);
+
+		fireEvent.click(await enabledButton("Unstage selection"));
+
+		await screen.findByText(WRITE_UNANSWERED_MESSAGE);
+		expect(saidInBanner(container)).toBe(true);
+		expect(rereads.length).toBe(1);
+		// The text stays on screen, in the same editor, unread again, until
+		// the page hands it over.
+		expect(reads.length).toBe(1);
+		expect(container.querySelector(".text-file-editor-message")).toBeNull();
+		expect(container.querySelector(".cm-editor") === editorElement).toBe(true);
+		expect(view.state.doc.toString()).toBe("a\nB\nc\n");
+	});
+
+	test("leaves room under the text for what the page draws over its foot", async () => {
+		globalThis.fetch = (async () => file("alpha\n")) as unknown as typeof fetch;
+		const { container, rerender } = renderInApp(
+			<TextFileEditor filePath="notes.md" repo="test-repo" />,
+		);
+		await waitFor(() => {
+			expect(container.querySelector(".cm-content")).not.toBeNull();
+		});
+		const surface = () =>
+			container.querySelector(".text-file-editor-surface") as HTMLElement;
+		expect(surface().style.getPropertyValue("--editor-foot-inset")).toBe("0px");
+
+		rerender(
+			<ErrorBannerProvider>
+				<TextFileEditor filePath="notes.md" repo="test-repo" footInset={72} />
+			</ErrorBannerProvider>,
+		);
+
+		expect(surface().style.getPropertyValue("--editor-foot-inset")).toBe(
+			"72px",
+		);
 	});
 });

@@ -15,13 +15,16 @@ function wrapper({ children }: { children: ReactNode }) {
 	return <ErrorBannerProvider>{children}</ErrorBannerProvider>;
 }
 
+function json(status: number, body: unknown) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+}
+
 function mockResponse(status: number, body: unknown) {
 	globalThis.fetch = mock(async () =>
-		Promise.resolve({
-			ok: status >= 200 && status < 300,
-			status,
-			json: async () => body,
-		}),
+		Promise.resolve(json(status, body)),
 	) as unknown as typeof fetch;
 }
 
@@ -43,12 +46,7 @@ describe("useGitRepo", () => {
 		globalThis.fetch = mock(
 			() =>
 				new Promise((resolve) => {
-					answer = () =>
-						resolve({
-							ok: true,
-							status: 200,
-							json: async () => ({ status: "ok", gitRepo: true }),
-						});
+					answer = () => resolve(json(200, { status: "ok", gitRepo: true }));
 				}),
 		) as unknown as typeof fetch;
 		const { result } = renderHook(() => useGitRepo("RKeelan/Rift"), {

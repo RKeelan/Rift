@@ -4,6 +4,12 @@ if (!import.meta.env.BASE_URL) {
 }
 
 import { GlobalWindow } from "happy-dom";
+import { answerTimings } from "../serverFetch.ts";
+
+// A request a test leaves unanswered would otherwise go on asking the server
+// whether it answers, every few seconds, through whatever fetch later tests
+// set up. Tests of giving up on the server shorten the wait themselves.
+answerTimings.probeAfterMs = 24 * 60 * 60 * 1000;
 
 const window = new GlobalWindow();
 

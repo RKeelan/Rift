@@ -1,5 +1,6 @@
 import { ChevronRight, File, Folder, FolderOpen } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import type { LoadFailureReason } from "../components/LoadFailure.tsx";
 import {
 	TextFileEditor,
 	WRITES_DISABLED_LABEL,
@@ -88,17 +89,24 @@ export function useFileTree(repoName: string) {
 	const nodesRef = useRef<TreeNode[]>([]);
 	nodesRef.current = nodes;
 	const [rootLoading, setRootLoading] = useState(true);
+	// Why the top folder could not be read, until it is.
+	const [rootFailure, setRootFailure] = useState<LoadFailureReason | null>(
+		null,
+	);
 	const [truncated, setTruncated] = useState(false);
 
-	// Null when the listing could not be read.
+	// Null when the listing could not be read. A failure shows in the error
+	// banner unless it is silent or the caller takes it through
+	// onUnreachable.
 	const fetchDirectory = useCallback(
 		async (
 			dirPath: string,
 			silent = false,
+			onUnreachable?: (reason: LoadFailureReason) => void,
 		): Promise<{ nodes: TreeNode[]; truncated: boolean } | null> => {
 			const data = await request<DirListing>(
 				`/api/files?repo=${encodeURIComponent(repoName)}&path=${encodeURIComponent(dirPath)}`,
-				{ silent },
+				{ silent, onUnreachable },
 			);
 			if (!data) return null;
 			return {
@@ -116,20 +124,33 @@ export function useFileTree(repoName: string) {
 		[request, repoName],
 	);
 
-	// Load root directory on mount
+	// Load root directory on mount, and again on retryRoot. A read that gets
+	// no answer says why in rootFailure rather than in the error banner, for
+	// the page to say in place of the list.
+	const [rootRead, setRootRead] = useState({ count: 0, quiet: false });
+	const retryRoot = useCallback((quiet = false) => {
+		setRootRead(({ count }) => ({ count: count + 1, quiet }));
+	}, []);
 	useEffect(() => {
 		let current = true;
+		if (!rootRead.quiet) setRootLoading(true);
 		(async () => {
-			const listing = await fetchDirectory(".");
+			let failure: LoadFailureReason = "refused";
+			const listing = await fetchDirectory(".", false, (reason) => {
+				failure = reason;
+			});
 			if (!current) return;
-			setNodes(listing?.nodes ?? []);
-			setTruncated(listing?.truncated ?? false);
+			if (listing || !rootRead.quiet) {
+				setNodes(listing?.nodes ?? []);
+				setTruncated(listing?.truncated ?? false);
+			}
+			setRootFailure(listing ? null : failure);
 			setRootLoading(false);
 		})();
 		return () => {
 			current = false;
 		};
-	}, [fetchDirectory]);
+	}, [fetchDirectory, rootRead]);
 
 	const toggleDirectory = useCallback(
 		async (dirPath: string) => {
@@ -205,7 +226,10 @@ export function useFileTree(repoName: string) {
 				}, prev),
 			);
 			const root = listings[dirPaths.indexOf(".")];
-			if (root) setTruncated(root.truncated);
+			if (root) {
+				setTruncated(root.truncated);
+				setRootFailure(null);
+			}
 		},
 		[fetchDirectory],
 	);
@@ -228,6 +252,8 @@ export function useFileTree(repoName: string) {
 	return {
 		nodes,
 		rootLoading,
+		rootFailure,
+		retryRoot,
 		truncated,
 		toggleDirectory,
 		ensureExpanded,

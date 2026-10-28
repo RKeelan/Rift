@@ -13,8 +13,11 @@ import {
 	useNavigate,
 	useSearchParams,
 } from "react-router-dom";
-import { apiUrl } from "../apiUrl.ts";
 import { useErrorBanner } from "../components/ErrorBanner.tsx";
+import {
+	LoadFailure,
+	type LoadFailureReason,
+} from "../components/LoadFailure.tsx";
 import {
 	CONTEXT_WAIT_MS,
 	type FileAction,
@@ -25,12 +28,19 @@ import {
 } from "../components/TextFileEditor.tsx";
 import { useSession } from "../contexts/SessionContext.tsx";
 import { clearDraft } from "../drafts.ts";
+import {
+	NoAnswerError,
+	type NoAnswerReason,
+	SERVER_UNREACHABLE_MESSAGE,
+	serverFetch,
+} from "../serverFetch.ts";
 import { readString, writeString } from "../storage.ts";
 import {
 	type AnsweredContext,
 	type FileStatus,
 	FileSideView,
 	indexText,
+	type OpenAnswer,
 	type OpenedFile,
 	type OpenRequest,
 	openFile,
@@ -165,6 +175,25 @@ export function FilesPage({
 		staged: boolean;
 	} | null>(null);
 	const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
+	// Why the last read of the status failed, until one succeeds. Before the
+	// list has been read it shows in place of the list, and afterwards, for
+	// want of an answer, in place of the refresh time, with the list left as
+	// last read.
+	const [statusFailure, setStatusFailure] = useState<LoadFailureReason | null>(
+		null,
+	);
+	// The open file's reread after a stage or unstage that got no answer:
+	// "out" while it is, or why it got no answer either. The file's sides
+	// keep what they show meanwhile, greyed out, and after a failure say so.
+	const [indexReread, setIndexReread] = useState<{
+		path: string;
+		state: "out" | NoAnswerReason;
+	} | null>(null);
+	// Stops the reread, which lasts only while its file stays open.
+	const rereadRef = useRef<AbortController | null>(null);
+	// Counts the repo's changes as each read or answer of them is taken, so
+	// the reread can tell whether any taken since it read them is newer.
+	const changesTakenRef = useRef(0);
 	// Bumped after a stage or unstage, which changes the index, so each side
 	// takes its comparison and diff afresh, and the editor's change
 	// decorations shrink or grow to what is now on its side. One from the
@@ -310,6 +339,19 @@ export function FilesPage({
 		};
 	}, [openRequest]);
 
+	// A reread after a write without an answer, and its failure, belong to the
+	// file as it was open, so both end when the file closes. The file opened
+	// again reads its context afresh, as it does after any close.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: each open of a file is its own
+	useEffect(
+		() => () => {
+			rereadRef.current?.abort();
+			rereadRef.current = null;
+			setIndexReread(null);
+		},
+		[openKey],
+	);
+
 	// Abort any in-flight requests on unmount
 	useEffect(() => {
 		return () => {
@@ -332,39 +374,61 @@ export function FilesPage({
 			abortRef.current = controller;
 
 			try {
-				const res = await fetch(
-					apiUrl(
-						`/api/git/status?repo=${encodeURIComponent(repoName as string)}`,
-					),
+				const res = await serverFetch(
+					`/api/git/status?repo=${encodeURIComponent(repoName as string)}`,
 					{
 						signal: controller.signal,
 					},
 				);
 				if (res.ok) {
 					const data: StatusResponse = await res.json();
+					changesTakenRef.current += 1;
 					setFiles(data.files);
 					setNotGitRepo(false);
 					setLastRefreshed(new Date());
+					setStatusFailure(null);
 				} else {
 					const body = await res.json().catch(() => null);
 					if (body?.error?.code === "NOT_GIT_REPO") {
 						setNotGitRepo(true);
 						setFiles([]);
+						setStatusFailure(null);
 					} else {
 						showError(body?.error?.message ?? `Request failed (${res.status})`);
+						setStatusFailure("refused");
 					}
 				}
 			} catch (err) {
 				if (err instanceof DOMException && err.name === "AbortError") {
 					return; // Request superseded or component unmounted
 				}
-				showError(err instanceof Error ? err.message : "Network error");
+				// A read without an answer says so on the page, not in the
+				// banner, which the poll would otherwise fill every few seconds.
+				if (err instanceof NoAnswerError) {
+					setStatusFailure(err.reason);
+				} else {
+					showError(err instanceof Error ? err.message : "Network error");
+					setStatusFailure("refused");
+				}
+			} finally {
+				if (abortRef.current === controller) abortRef.current = null;
 			}
 
 			setLoading(false);
 			setRefreshing(false);
 		},
 		[showError, repoName],
+	);
+
+	// Reads the list again after a failure: the status, and the tree's top
+	// folder if it could not be read.
+	const { retryRoot, rootFailure } = tree;
+	const retryList = useCallback(
+		(read: StatusRead) => {
+			fetchStatus(read);
+			if (rootFailure !== null) retryRoot(read !== "load");
+		},
+		[fetchStatus, retryRoot, rootFailure],
 	);
 
 	// Initial fetch
@@ -379,18 +443,28 @@ export function FilesPage({
 		// read-only view out from under the reader. A directory without git has
 		// no changes to poll for, though Refresh still asks again. Behind
 		// another tab, the list is read again as it comes back instead.
+		// After a failure, the poll tries again quietly, so the list, or the
+		// failure in its place, stays as it is until a read succeeds, and the
+		// list comes back by itself once the server answers again. A tick
+		// leaves a read still out to finish, since a read of a server that
+		// doesn't answer takes several seconds to give up on.
 		const paused = fileOpen || notGitRepo || hidden;
+		const read: StatusRead = statusFailure === null ? "refresh" : "quiet";
 
 		function handleVisibilityChange() {
 			if (document.visibilityState === "visible" && !paused) {
-				fetchStatus("refresh");
+				retryList(read);
 			}
 		}
 
 		document.addEventListener("visibilitychange", handleVisibilityChange);
 		const interval = setInterval(() => {
-			if (document.visibilityState === "visible" && !paused) {
-				fetchStatus("refresh");
+			if (
+				document.visibilityState === "visible" &&
+				!paused &&
+				abortRef.current === null
+			) {
+				retryList(read);
 			}
 		}, 3000);
 
@@ -398,7 +472,7 @@ export function FilesPage({
 			document.removeEventListener("visibilitychange", handleVisibilityChange);
 			clearInterval(interval);
 		};
-	}, [fetchStatus, fileOpen, notGitRepo, hidden]);
+	}, [retryList, fileOpen, notGitRepo, hidden, statusFailure]);
 
 	const { ensureExpanded, loadedFolderOf, refreshDirectories, refreshLoaded } =
 		tree;
@@ -528,20 +602,20 @@ export function FilesPage({
 	// changed on disk since; the list's buttons act on files that were never
 	// opened, so they name none. The action stays pending until the caller
 	// shows the answer, so the actions are offered again in the render that
-	// shows it.
+	// shows it. An action the server didn't answer may have been made all the
+	// same, so the list is read afresh, and it answers "unanswered" for the
+	// caller to read afresh what else it shows.
 	const applyStageAction = useCallback(
 		async (
 			filePath: string,
 			action: "stage" | "unstage",
 			context?: { head: boolean },
 			expectedMtimeMs?: number,
-		): Promise<StageResponse | null> => {
+		): Promise<StageResponse | "unanswered" | null> => {
 			setActionPending(true);
 			try {
-				const res = await fetch(
-					apiUrl(
-						`/api/git/${action}?repo=${encodeURIComponent(repoName as string)}`,
-					),
+				const res = await serverFetch(
+					`/api/git/${action}?repo=${encodeURIComponent(repoName as string)}`,
 					{
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
@@ -562,10 +636,14 @@ export function FilesPage({
 			} catch (err) {
 				showError(err instanceof Error ? err.message : "Network error");
 				setActionPending(false);
+				if (err instanceof NoAnswerError) {
+					fetchStatus("refresh");
+					return "unanswered";
+				}
 				return null;
 			}
 		},
-		[repoName, showError],
+		[fetchStatus, repoName, showError],
 	);
 
 	// Shows the repo's changes a whole-file action answers with, which ends
@@ -582,7 +660,9 @@ export function FilesPage({
 				entry.path,
 				entry.staged ? "unstage" : "stage",
 			).then((answer) => {
-				if (answer !== null) showFiles(answer.files);
+				if (answer !== null && answer !== "unanswered") {
+					showFiles(answer.files);
+				}
 			});
 		},
 		[applyStageAction, showFiles],
@@ -614,10 +694,8 @@ export function FilesPage({
 		setActionPending(true);
 		setCommitting(true);
 		try {
-			const res = await fetch(
-				apiUrl(
-					`/api/git/commit?repo=${encodeURIComponent(repoName as string)}`,
-				),
+			const res = await serverFetch(
+				`/api/git/commit?repo=${encodeURIComponent(repoName as string)}`,
 				{
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
@@ -638,11 +716,20 @@ export function FilesPage({
 			setLastCommit(data.commit.slice(0, 7));
 		} catch (err) {
 			showError(err instanceof Error ? err.message : "Network error");
+			// A commit the server didn't answer may have been made, so the list
+			// is read afresh. The message stays, as it does after any failure.
+			if (err instanceof NoAnswerError) fetchStatus("refresh");
 		} finally {
 			setActionPending(false);
 			setCommitting(false);
 		}
-	}, [commitMessage, handleCommitMessageChange, repoName, showError]);
+	}, [
+		commitMessage,
+		fetchStatus,
+		handleCommitMessageChange,
+		repoName,
+		showError,
+	]);
 
 	useEffect(() => {
 		if (lastCommit === null) return;
@@ -655,6 +742,7 @@ export function FilesPage({
 	// before them.
 	const applyChangedFiles = useCallback((changed: StatusEntry[]) => {
 		abortRef.current?.abort();
+		changesTakenRef.current += 1;
 		setFiles(changed);
 		setLastRefreshed(new Date());
 		setLoading(false);
@@ -709,6 +797,7 @@ export function FilesPage({
 	const takeIndexChange = useCallback(
 		(path: string, context: FileContext | undefined) => {
 			latestRefreshRef.current += 1;
+			setIndexReread(null);
 			setIndexChange(({ token }) => ({
 				token: token + 1,
 				answer:
@@ -737,6 +826,92 @@ export function FilesPage({
 		},
 		[applyChangedFiles, selectedPath, takeIndexChange],
 	);
+
+	// Reads afresh what a stage or unstage the server didn't answer may have
+	// changed: the repo's changes, then the file's context as such an
+	// action's answer gives it, which the sides take in place, as they would
+	// the answer, the staged side its text with it, so nothing on screen is
+	// cleared to read them. A refusal leaves each side to read what it needs
+	// itself. A change to the index taken while the reread is out, as from a
+	// reload, is newer than anything the reread finds, so the reread then
+	// takes nothing, and it stops when the file closes. The repo's changes
+	// taken after the reread read them, as from a save's answer, are newer
+	// than its own, which it then leaves.
+	const rereadIndexChange = useCallback(async () => {
+		if (selectedPath === null) return;
+		const path = selectedPath;
+		const repo = repoName as string;
+		rereadRef.current?.abort();
+		const controller = new AbortController();
+		rereadRef.current = controller;
+		const { signal } = controller;
+		const startedAt = latestRefreshRef.current;
+		const overtaken = () => latestRefreshRef.current !== startedAt;
+		setIndexReread({ path, state: "out" });
+		try {
+			const statusRes = await serverFetch(
+				`/api/git/status?repo=${encodeURIComponent(repo)}`,
+				{ signal },
+			);
+			const changed = statusRes.ok
+				? ((await statusRes.json()) as StatusResponse).files
+				: null;
+			// The repo's changes taken from here on, as from a save's answer, are
+			// newer than these.
+			const changesReadAt = changesTakenRef.current;
+			if (signal.aborted || overtaken()) return;
+			const params = new URLSearchParams({
+				repo,
+				path,
+				parts: "unstagedDiff,stagedDiff,index,head",
+			});
+			if (
+				changed?.some(
+					(entry) => entry.path === path && entry.status === "untracked",
+				)
+			) {
+				params.set("untracked", "true");
+			}
+			const openRes = await serverFetch(`/api/git/open?${params}`, { signal });
+			const answer = openRes.ok ? ((await openRes.json()) as OpenAnswer) : null;
+			if (signal.aborted || overtaken()) return;
+			setIndexReread(null);
+			if (
+				changed === null ||
+				!answer?.unstagedDiff ||
+				!answer.stagedDiff ||
+				!answer.index
+			) {
+				fetchStatus("refresh");
+				takeIndexChange(path, undefined);
+				return;
+			}
+			if (changesTakenRef.current === changesReadAt) applyChangedFiles(changed);
+			takeIndexChange(path, {
+				unstagedDiff: answer.unstagedDiff,
+				stagedDiff: answer.stagedDiff,
+				index: answer.index,
+				head: answer.head,
+			});
+		} catch (err) {
+			if (signal.aborted || overtaken()) return;
+			if (err instanceof NoAnswerError) {
+				setIndexReread({ path, state: err.reason });
+			} else {
+				setIndexReread(null);
+				showError(err instanceof Error ? err.message : "Network error");
+			}
+		} finally {
+			if (rereadRef.current === controller) rereadRef.current = null;
+		}
+	}, [
+		applyChangedFiles,
+		fetchStatus,
+		repoName,
+		selectedPath,
+		showError,
+		takeIndexChange,
+	]);
 
 	// The context holds only while its file stays open. With the file closed,
 	// changes from outside Rift can reach the index, so a side opened again
@@ -773,6 +948,7 @@ export function FilesPage({
 	const handleEditorReload = useCallback(
 		(staged: boolean) => {
 			latestRefreshRef.current += 1;
+			setIndexReread(null);
 			setIndexChange(({ token }) => ({ token: token + 1, answer: null }));
 			setHeadToken((value) => value + 1);
 			if (!staged) setStagedContentToken((value) => value + 1);
@@ -845,6 +1021,13 @@ export function FilesPage({
 				setFileActionUnderWay(null);
 				return;
 			}
+			// The index may or may not have changed, so the file's sides read
+			// their context afresh, as the list does.
+			if (answer === "unanswered") {
+				setFileActionUnderWay(null);
+				void rereadIndexChange();
+				return;
+			}
 			if (toWorkingTree) {
 				// The router shows the switch in a transition, so the rest goes in
 				// the same one: the staged side closes in the frame that would
@@ -876,6 +1059,7 @@ export function FilesPage({
 			applyStageAction,
 			editorDirty,
 			leaveDetail,
+			rereadIndexChange,
 			selectedPath,
 			setSearchParams,
 			showFiles,
@@ -911,6 +1095,11 @@ export function FilesPage({
 			});
 		// A stage that builds the staged side asks for HEAD's copy for it.
 		const askForHead = !sides.includes(true);
+		// The reread of the file after a stage or unstage that got no answer.
+		const reread =
+			indexReread !== null && indexReread.path === selected.path
+				? indexReread.state
+				: null;
 		const switchTo = (staged: boolean) => {
 			if (staged === selected.staged) return;
 			setSearchParams(
@@ -974,6 +1163,10 @@ export function FilesPage({
 							onStaged={handleEditorIndexChange}
 							onUntrackedStaged={handleUntrackedStaged}
 							onUnstaged={handleEditorIndexChange}
+							onUnanswered={rereadIndexChange}
+							rereading={reread === "out"}
+							rereadFailure={reread === "out" ? null : reread}
+							asking={confirmingDiscard}
 							onReload={() => handleEditorReload(staged)}
 							onDirtyChange={setEditorDirty}
 						/>
@@ -997,8 +1190,16 @@ export function FilesPage({
 	const unstaged = files.filter((f) => !f.staged && f.status !== "untracked");
 	const untracked = files.filter((f) => f.status === "untracked");
 	// The list waits for the status and the tree's top folder together, which
-	// are fetched at once, so it appears whole.
+	// are fetched at once, so it appears whole, or else, if either could not
+	// be read, the failure appears in its place.
 	const listLoading = loading || tree.rootLoading;
+	const listFailure =
+		(lastRefreshed === null && !notGitRepo ? statusFailure : null) ??
+		rootFailure;
+	// A list already shown stays as last read while the server doesn't
+	// answer, and says so in place of the refresh time.
+	const listStale =
+		statusFailure !== null && statusFailure !== "refused" && !listFailure;
 
 	const changeRow = (entry: StatusEntry) => {
 		const action = entry.staged ? "Unstage" : "Stage";
@@ -1077,6 +1278,10 @@ export function FilesPage({
 						<span className="changes-timestamp" role="status">
 							Committed {lastCommit}
 						</span>
+					) : listStale ? (
+						<span className="changes-timestamp" role="status">
+							{SERVER_UNREACHABLE_MESSAGE}
+						</span>
 					) : (
 						lastRefreshed && (
 							<span className="changes-timestamp">
@@ -1105,9 +1310,17 @@ export function FilesPage({
 				<div className="changes-list">
 					{listLoading && <div className="changes-message">Loading...</div>}
 
-					{!listLoading && notGitRepo && treeList}
+					{!listLoading && listFailure && (
+						<LoadFailure
+							failure={listFailure}
+							what="files"
+							onRetry={() => retryList("load")}
+						/>
+					)}
 
-					{!listLoading && !notGitRepo && (
+					{!listLoading && !listFailure && notGitRepo && treeList}
+
+					{!listLoading && !listFailure && !notGitRepo && (
 						<>
 							{files.length === 0 && (
 								<div className="changes-message">Working tree clean</div>

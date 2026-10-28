@@ -5,6 +5,7 @@ import {
 	EllipsisVertical,
 } from "lucide-react";
 import {
+	type CSSProperties,
 	type SyntheticEvent,
 	startTransition,
 	useCallback,
@@ -15,7 +16,6 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
-import { apiUrl } from "../apiUrl.ts";
 import {
 	applyDiff,
 	type CharRange,
@@ -34,7 +34,14 @@ import {
 	pressKeepsEditorFocus,
 	swallowPressInEditor,
 } from "../onScreenKeyboard.ts";
+import {
+	NoAnswerError,
+	type NoAnswerReason,
+	serverFetch,
+} from "../serverFetch.ts";
 import { isChunkLoadError, reloadForStaleChunk } from "../staleChunk.ts";
+import { useErrorBanner } from "./ErrorBanner.tsx";
+import { LoadFailure } from "./LoadFailure.tsx";
 import "./TextFileEditor.css";
 
 const FILE_MTIME_HEADER = "x-file-mtime-ms";
@@ -1126,15 +1133,28 @@ export interface TextFileEditorProps {
 	// whole, so the page can treat it as it does its own action on the file.
 	onFileStaged?: (files: ChangedFile[]) => void;
 	onUnstaged?: (files: ChangedFile[], context?: FileContext) => void;
+	// Called when a stage or unstage gets no answer from the server, which may
+	// have made it all the same, so the page reads afresh what it may have
+	// changed and hands it over, as it would the answer.
+	onUnanswered?: () => void;
 	// Called when the user reloads the file, so the page can refetch the change
 	// context that git's line numbers come from along with it.
 	onReload?: () => void;
+	// The height of what the page draws over the foot of the editor, just
+	// above the bar, such as a failure to read the file's changes. The text
+	// gets as much room under its last line, and the cursor is kept clear of
+	// it, so nothing it covers is out of reach.
+	footInset?: number;
 	// Reports whether the buffer holds unsaved edits, so the page can ask before
 	// leaving the file or acting on it from outside the editor.
 	onDirtyChange?: (dirty: boolean) => void;
 	// The page's action on the whole file, such as staging it, offered in the
 	// bar's menu.
 	fileAction?: FileAction;
+	// Whether the action on the whole file, the page's or the editor's own on
+	// an untracked file, waits, as while the page rereads what a write without
+	// an answer may have changed.
+	wholeFileHeld?: boolean;
 	// Leaves the file, from the button at the start of the bar, which
 	// backLabel names.
 	onBack?: () => void;
@@ -1168,9 +1188,12 @@ export function TextFileEditor({
 	onStaged,
 	onFileStaged,
 	onUnstaged,
+	onUnanswered,
 	onReload,
+	footInset = 0,
 	onDirtyChange,
 	fileAction,
+	wholeFileHeld = false,
 	onBack,
 	backLabel = "Back",
 	otherSide,
@@ -1205,6 +1228,13 @@ export function TextFileEditor({
 	const openAtFirstChangeRef = useRef<(() => void) | null>(null);
 	const [content, setContent] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	// Why the file's text got no answer from the server, which shows in place
+	// of the text, with Try again.
+	const [loadFailure, setLoadFailure] = useState<NoAnswerReason | null>(null);
+	// A save, stage or unstage the server didn't answer says so in the error
+	// banner, which floats over the page, so the text stays where it is, and
+	// the message outlasts the reload that follows an unstage.
+	const { showError } = useErrorBanner();
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
 	const [staging, setStaging] = useState(false);
@@ -1366,6 +1396,17 @@ export function TextFileEditor({
 	useLayoutEffect(() => {
 		hiddenRef.current = hidden;
 	}, [hidden]);
+	// Read whenever the editor scrolls the cursor into view. When more of the
+	// foot is covered, a cursor now under it is brought clear, as typing
+	// there would bring it.
+	const footInsetRef = useRef(footInset);
+	const revealCursorRef = useRef<(() => void) | null>(null);
+	useLayoutEffect(() => {
+		const grew = footInset > footInsetRef.current;
+		footInsetRef.current = footInset;
+		viewRef.current?.requestMeasure();
+		if (grew && viewRef.current?.hasFocus) revealCursorRef.current?.();
+	}, [footInset]);
 
 	// The context is drawn, and the view moved to the first change, before
 	// the browser paints the render that hands it over, so no frame shows the
@@ -1548,6 +1589,7 @@ export function TextFileEditor({
 
 		setLoading(true);
 		setError(null);
+		setLoadFailure(null);
 		setContent(null);
 		setDirty(false);
 		setMtimeMs(null);
@@ -1609,17 +1651,11 @@ export function TextFileEditor({
 					// --cached` reports for unstaging.
 					const reload = `${reloadToken}.${reloadKey}`;
 					const contentUrl = deleted
-						? apiUrl(
-								`/api/git/base-content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&staged=${staged}&_reload=${reload}`,
-							)
+						? `/api/git/base-content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&staged=${staged}&_reload=${reload}`
 						: staged
-							? apiUrl(
-									`/api/git/base-content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&staged=false&_reload=${reload}`,
-								)
-							: apiUrl(
-									`/api/files/content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&_reload=${reload}`,
-								);
-					const response = await fetch(contentUrl, {
+							? `/api/git/base-content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&staged=false&_reload=${reload}`
+							: `/api/files/content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&_reload=${reload}`;
+					const response = await serverFetch(contentUrl, {
 						signal: controller.signal,
 					});
 
@@ -1654,7 +1690,9 @@ export function TextFileEditor({
 				offerStoredDraft();
 			} catch (err) {
 				if (err instanceof DOMException && err.name === "AbortError") return;
-				if (active) {
+				if (active && err instanceof NoAnswerError) {
+					setLoadFailure(err.reason);
+				} else if (active) {
 					setError(err instanceof Error ? err.message : "Failed to load file");
 				}
 			} finally {
@@ -2300,6 +2338,9 @@ export function TextFileEditor({
 					setCanRedo(redoDepth(update.state) > 0);
 				}),
 				languageCompartment.of([]),
+				// Keeps the cursor clear of what the page draws over the foot of
+				// the editor.
+				EditorView.scrollMargins.of(() => ({ bottom: footInsetRef.current })),
 				// Moves the view by as far as the redrawn decorations moved the
 				// cursor's line.
 				EditorView.scrollHandler.of((view, range, target) => {
@@ -2326,6 +2367,8 @@ export function TextFileEditor({
 					},
 					".cm-content": {
 						caretColor: "var(--color-primary)",
+						// Room under the last line for what is drawn over the foot.
+						paddingBottom: "calc(4px + var(--editor-foot-inset, 0px))",
 					},
 					".cm-cursor, .cm-dropCursor": {
 						borderLeftColor: "var(--color-primary)",
@@ -2401,14 +2444,15 @@ export function TextFileEditor({
 			// which can leave the cursor's line under the bar. An editor with
 			// focus that shrinks brings the cursor back into view, as typing
 			// there would.
+			const revealCursor = () =>
+				view.dispatch({
+					effects: EditorView.scrollIntoView(view.state.selection.main.head),
+				});
+			revealCursorRef.current = revealCursor;
 			let scrollerHeight = view.scrollDOM.clientHeight;
 			const followResize = () => {
 				const height = view.scrollDOM.clientHeight;
-				if (height < scrollerHeight && view.hasFocus) {
-					view.dispatch({
-						effects: EditorView.scrollIntoView(view.state.selection.main.head),
-					});
-				}
+				if (height < scrollerHeight && view.hasFocus) revealCursor();
 				scrollerHeight = height;
 			};
 			window.addEventListener("resize", followResize);
@@ -2624,6 +2668,7 @@ export function TextFileEditor({
 			applyStripsEnabledRef.current = null;
 			applyDraftLockRef.current = null;
 			scrollToLineRef.current = null;
+			revealCursorRef.current = null;
 			replaceDocRef.current = null;
 			takeTextRef.current = null;
 			historyCommandsRef.current = null;
@@ -2754,40 +2799,96 @@ export function TextFileEditor({
 		// server answers.
 		const target = draftTargetRef.current;
 		const load = loadCountRef.current;
+		const nextContent = viewRef.current.state.doc.toString();
+		// The text the edits being saved start from, which only a save replaces.
+		const savedFrom = originalContentRef.current;
+		const contentPath = `/api/files/content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}`;
+
+		// Takes the text just saved as what the file holds, with the file's new
+		// modification time and, when the answer gives them, the repo's changes
+		// and the working tree's new diff, which the page hands over in the
+		// render this makes. Without them the page reads them afresh.
+		const takeSaved = (
+			savedMtimeMs: number | undefined,
+			changes: { files: ChangedFile[]; context: SavedContext } | null,
+		) => {
+			originalContentRef.current = nextContent;
+			if (changes === null) setContextStale(true);
+			baseHashRef.current = hashText(nextContent);
+			// Edits made while the save was in flight are not on disk, so they
+			// stay unsaved, kept as a draft of the text just saved.
+			const stillDirty = docTextRef.current !== nextContent;
+			if (target && stillDirty) {
+				keepDraft(target, docTextRef.current);
+			} else if (target) {
+				clearDraft(target.repo, target.path);
+			}
+			if (!stillDirty) setDraftNotKept(false);
+			setDirty(stillDirty);
+			refreshDecorationsRef.current?.();
+			if (typeof savedMtimeMs === "number" && Number.isFinite(savedMtimeMs)) {
+				setMtimeMs(savedMtimeMs);
+			}
+			if (changes === null) {
+				onSaved?.();
+			} else {
+				onSaved?.(changes.files, changes.context);
+			}
+		};
+
+		// A save the server didn't answer may have been made, so the file is
+		// read afresh, and if it holds the text sent, the save is taken as made.
+		// Otherwise the edits stay unsaved, and kept as a draft, as they were.
+		// Nothing is taken once the buffer has been loaded afresh or saved.
+		const readSavedAfresh = async () => {
+			try {
+				const response = await serverFetch(contentPath);
+				if (!response.ok) return;
+				const text = normalizeLineEndings(await response.text());
+				if (
+					text !== nextContent ||
+					loadCountRef.current !== load ||
+					originalContentRef.current !== savedFrom
+				) {
+					return;
+				}
+				// As on a load, a missing header is no time, not the time 0.
+				const mtimeHeader = response.headers.get(FILE_MTIME_HEADER);
+				takeSaved(
+					mtimeHeader === null ? Number.NaN : Number(mtimeHeader),
+					null,
+				);
+			} catch {
+				// The edits stay unsaved, which the banner already allows for.
+			}
+		};
 
 		setSaving(true);
 		setError(null);
 
 		try {
-			const nextContent = viewRef.current.state.doc.toString();
 			const separator = lineSeparatorRef.current;
-			const response = await fetch(
-				apiUrl(
-					`/api/files/content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}`,
-				),
-				{
-					method: "PUT",
-					headers: {
-						"Content-Type": "application/json",
-					},
-					body: JSON.stringify({
-						content:
-							separator === "\n"
-								? nextContent
-								: nextContent.replaceAll("\n", separator),
-						expectedMtimeMs: mtimeMs,
-						// The page draws the file's changes from the answer. An
-						// untracked file's diff is against nothing, which the server
-						// then reads alongside the status.
-						...(onSaved
-							? {
-									context:
-										changeType === "untracked" ? { untracked: true } : {},
-								}
-							: {}),
-					}),
+			const response = await serverFetch(contentPath, {
+				method: "PUT",
+				headers: {
+					"Content-Type": "application/json",
 				},
-			);
+				body: JSON.stringify({
+					content:
+						separator === "\n"
+							? nextContent
+							: nextContent.replaceAll("\n", separator),
+					expectedMtimeMs: mtimeMs,
+					// The page draws the file's changes from the answer. An
+					// untracked file's diff is against nothing, which the server
+					// then reads alongside the status.
+					...(onSaved
+						? {
+								context: changeType === "untracked" ? { untracked: true } : {},
+							}
+						: {}),
+				}),
+			});
 
 			if (!response.ok) {
 				const body = await response.json().catch(() => null);
@@ -2808,37 +2909,22 @@ export function TextFileEditor({
 				onSaved?.();
 				return;
 			}
-			// The repo's changes and the working tree's new diff, when the
-			// answer gives them, which the page hands over in the render this
-			// answer makes. Otherwise it reads them afresh.
-			const changes =
+			takeSaved(
+				body.mtimeMs,
 				body.files !== undefined && body.context !== undefined
 					? { files: body.files, context: body.context }
-					: null;
-			originalContentRef.current = nextContent;
-			if (changes === null) setContextStale(true);
-			baseHashRef.current = hashText(nextContent);
-			// Edits made while the save was in flight are not on disk, so they
-			// stay unsaved, kept as a draft of the text just saved.
-			const stillDirty = docTextRef.current !== nextContent;
-			if (target && stillDirty) {
-				keepDraft(target, docTextRef.current);
-			} else if (target) {
-				clearDraft(target.repo, target.path);
-			}
-			if (!stillDirty) setDraftNotKept(false);
-			setDirty(stillDirty);
-			refreshDecorationsRef.current?.();
-			if (typeof body.mtimeMs === "number" && Number.isFinite(body.mtimeMs)) {
-				setMtimeMs(body.mtimeMs);
-			}
-			if (changes === null) {
-				onSaved?.();
-			} else {
-				onSaved?.(changes.files, changes.context);
-			}
+					: null,
+			);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to save file");
+			if (err instanceof NoAnswerError) {
+				showError(err.message);
+				// The save goes on until the file has been read, so Save is not
+				// offered again while this one may yet turn out to have been
+				// made, which a second save would then be refused for.
+				await readSavedAfresh();
+			} else {
+				setError(err instanceof Error ? err.message : "Failed to save file");
+			}
 		} finally {
 			setSaving(false);
 		}
@@ -2850,6 +2936,7 @@ export function TextFileEditor({
 		onSaved,
 		readOnly,
 		repo,
+		showError,
 		staged,
 	]);
 
@@ -2918,8 +3005,8 @@ export function TextFileEditor({
 				}
 				if (holdsSelection) selectionHoldRef.current?.hold();
 
-				const response = await fetch(
-					apiUrl(`/api/git/stage?repo=${encodeURIComponent(repo)}`),
+				const response = await serverFetch(
+					`/api/git/stage?repo=${encodeURIComponent(repo)}`,
 					{
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
@@ -2963,9 +3050,17 @@ export function TextFileEditor({
 			} catch (err) {
 				// Lines that were not staged stay picked or selected for another try.
 				if (holdsSelection) selectionHoldRef.current?.release(false);
-				setError(
-					err instanceof Error ? err.message : "Failed to stage changes",
-				);
+				// A stage the server didn't answer may have been made, so the page
+				// reads the file's changes and the repo's afresh. The working
+				// tree's text is as it was either way.
+				if (err instanceof NoAnswerError) {
+					showError(err.message);
+					onUnanswered?.();
+				} else {
+					setError(
+						err instanceof Error ? err.message : "Failed to stage changes",
+					);
+				}
 			} finally {
 				if (!handedToPage) {
 					setStaging(false);
@@ -2981,9 +3076,11 @@ export function TextFileEditor({
 			filePath,
 			mtimeMs,
 			onFileStaged,
+			onUnanswered,
 			onStaged,
 			readOnly,
 			repo,
+			showError,
 		],
 	);
 
@@ -3022,8 +3119,8 @@ export function TextFileEditor({
 				}
 				if (holdsSelection) selectionHoldRef.current?.hold();
 
-				const response = await fetch(
-					apiUrl(`/api/git/unstage?repo=${encodeURIComponent(repo)}`),
+				const response = await serverFetch(
+					`/api/git/unstage?repo=${encodeURIComponent(repo)}`,
 					{
 						method: "POST",
 						headers: { "Content-Type": "application/json" },
@@ -3049,14 +3146,32 @@ export function TextFileEditor({
 				onUnstaged?.(files, context);
 			} catch (err) {
 				if (holdsSelection) selectionHoldRef.current?.release(false);
-				setError(
-					err instanceof Error ? err.message : "Failed to unstage changes",
-				);
+				// An unstage the server didn't answer may have changed the index,
+				// which this side shows, so the page reads it afresh, with the
+				// file's changes and the repo's, and hands the text over in
+				// place. Until then the text stays as it is.
+				if (err instanceof NoAnswerError) {
+					showError(err.message);
+					onUnanswered?.();
+				} else {
+					setError(
+						err instanceof Error ? err.message : "Failed to unstage changes",
+					);
+				}
 			} finally {
 				setUnstaging(false);
 			}
 		},
-		[askForHead, byLine, filePath, onUnstaged, repo, staged],
+		[
+			askForHead,
+			byLine,
+			filePath,
+			onUnanswered,
+			onUnstaged,
+			repo,
+			showError,
+			staged,
+		],
 	);
 
 	// The editor stages or unstages picked or selected lines, and each change
@@ -3115,9 +3230,14 @@ export function TextFileEditor({
 				}
 			: undefined);
 	// The page's action on the whole file waits on the editor too, as the
-	// editor's own actions do.
+	// editor's own actions do, and both wait while the page holds them.
 	const fileActionBlocked =
-		loading || saving || staging || unstaging || draftOfferPending;
+		loading ||
+		saving ||
+		staging ||
+		unstaging ||
+		draftOfferPending ||
+		wholeFileHeld;
 	const fileActionDisabled =
 		wholeFileAction?.disabled === true || fileActionBlocked;
 	const fileActionPending = wholeFileAction?.pending === true;
@@ -3187,6 +3307,13 @@ export function TextFileEditor({
 				(content !== null && !viewBuilt && error === null)) && (
 				<div className="text-file-editor-message">Loading...</div>
 			)}
+			{loadFailure && (
+				<LoadFailure
+					failure={loadFailure}
+					what="the file"
+					onRetry={handleReload}
+				/>
+			)}
 			{error && <div className="text-file-editor-error">{error}</div>}
 			{draftNotKept && (
 				<div className="text-file-editor-notice">
@@ -3230,6 +3357,7 @@ export function TextFileEditor({
 					className={`text-file-editor-surface${
 						lineWrap ? " text-file-editor-surface--wrap" : ""
 					}${waitingForContext ? " text-file-editor-surface--waiting" : ""}`}
+					style={{ "--editor-foot-inset": `${footInset}px` } as CSSProperties}
 				/>
 			)}
 			<div className="text-file-editor-bar">

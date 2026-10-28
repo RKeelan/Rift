@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef } from "react";
-import { apiUrl } from "../apiUrl.ts";
 import { useErrorBanner } from "../components/ErrorBanner.tsx";
+import {
+	NoAnswerError,
+	type NoAnswerReason,
+	serverFetch,
+} from "../serverFetch.ts";
 
 export interface ApiError {
 	code: string;
@@ -35,15 +39,19 @@ export function useApi() {
 		};
 	}, []);
 
+	// A failure shows in the error banner unless the request is silent. One
+	// with no answer from the server shows there only when the caller doesn't
+	// take it through onUnreachable, as a screen does that says so in place.
 	const request = useCallback(
 		async <T>(
 			url: string,
 			options?: RequestInit & {
 				silent?: boolean;
 				onError?: (error: { status: number; code?: string }) => void;
+				onUnreachable?: (reason: NoAnswerReason) => void;
 			},
 		): Promise<T | null> => {
-			const { silent, onError, ...fetchOptions } = options ?? {};
+			const { silent, onError, onUnreachable, ...fetchOptions } = options ?? {};
 			const controller = new AbortController();
 			abortControllers.current.push(controller);
 
@@ -55,7 +63,7 @@ export function useApi() {
 					headers["Content-Type"] ??= "application/json";
 				}
 
-				const response = await fetch(apiUrl(url), {
+				const response = await serverFetch(url, {
 					...fetchOptions,
 					// A caller's own signal, such as a timeout, aborts the request too.
 					signal: fetchOptions.signal
@@ -82,6 +90,10 @@ export function useApi() {
 				return (await response.json()) as T;
 			} catch (err) {
 				if (err instanceof DOMException && err.name === "AbortError") {
+					return null;
+				}
+				if (err instanceof NoAnswerError && onUnreachable) {
+					onUnreachable(err.reason);
 					return null;
 				}
 				if (!silent) {

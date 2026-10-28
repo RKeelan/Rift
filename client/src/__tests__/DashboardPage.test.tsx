@@ -10,6 +10,7 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { ErrorBannerProvider } from "../components/ErrorBanner.tsx";
 import { SessionProvider } from "../contexts/SessionContext.tsx";
 import { DashboardPage } from "../pages/DashboardPage.tsx";
+import { answerTimings } from "../serverFetch.ts";
 
 const originalFetch = globalThis.fetch;
 
@@ -83,6 +84,42 @@ describe("DashboardPage", () => {
 
 		expect(screen.getByText(/Tailscale/)).not.toBeNull();
 		expect(screen.queryByText(/REPOS_ROOT/)).toBeNull();
+	});
+
+	test("stops loading, and says the server may be asleep, when it never answers", async () => {
+		const timings = { ...answerTimings };
+		answerTimings.probeAfterMs = 20;
+		answerTimings.probeLimitMs = 20;
+		try {
+			// Neither the list nor the server's health is ever answered, as by
+			// a computer gone to sleep, though each stops when aborted.
+			globalThis.fetch = mock(
+				(_input: string | URL | Request, init?: RequestInit) =>
+					new Promise((_resolve, reject) => {
+						init?.signal?.addEventListener("abort", () =>
+							reject(
+								new DOMException("The operation was aborted.", "AbortError"),
+							),
+						);
+					}),
+			) as unknown as typeof fetch;
+
+			renderDashboard();
+			expect(screen.getByText("Loading repositories...")).not.toBeNull();
+
+			await screen.findByText("Couldn't reach the Rift server");
+			expect(
+				screen.getByText(
+					"The computer running Rift may be asleep or off the tailnet",
+				),
+			).not.toBeNull();
+			expect(screen.queryByText("Loading repositories...")).toBeNull();
+			expect(screen.getByRole("button", { name: "Try again" })).not.toBeNull();
+			// Said in place, not also in the banner.
+			expect(screen.queryByRole("alert")).toBeNull();
+		} finally {
+			Object.assign(answerTimings, timings);
+		}
 	});
 
 	test("does not blame REPOS_ROOT when the server refuses the request", async () => {
