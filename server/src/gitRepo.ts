@@ -35,9 +35,12 @@ export async function locateRepo(dir: string): Promise<LocatedRepo | null> {
 	return { toplevel };
 }
 
-// git's message for a directory outside any repository, or in one it
-// refuses. git translates its messages; this knows the English and German.
-const NOT_A_REPOSITORY = /not a git repository|kein git-repository/i;
+// git's messages for a directory outside any repository, or in one it
+// refuses. From version 2.56, git has a message of its own for a `.git` file
+// that names no repository. git translates its messages; this knows both in
+// English, and the first in German.
+const NOT_A_REPOSITORY =
+	/not a git repository|kein git-repository|gitfile does not point to a valid repository/i;
 
 /**
  * Whether git takes a directory to be in a repository's working tree. git
