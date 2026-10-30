@@ -893,6 +893,13 @@ const EDITOR_CODE: (() => Promise<unknown>)[] = [
 	() => import("./linePicking.ts"),
 ];
 
+// CodeMirror adds a theme's or a highlight style's rules to the page once for
+// each one made, and never takes them away. So the editor makes its own once,
+// with the first view, and every view after it shares them.
+let riftHighlightStyle: import("@codemirror/language").HighlightStyle | null =
+	null;
+let riftTheme: import("@codemirror/state").Extension | null = null;
+
 // What preloadEditor has loaded or is loading: "editor" for the editor's own
 // modules, and each file extension's language support.
 const preloaded = new Set<string>();
@@ -2214,7 +2221,7 @@ export function TextFileEditor({
 				return [scroll];
 			}
 
-			const riftHighlightStyle = HighlightStyle.define([
+			riftHighlightStyle ??= HighlightStyle.define([
 				{
 					tag: [t.keyword, t.modifier, t.controlKeyword, t.operatorKeyword],
 					color: "var(--editor-syntax-keyword)",
@@ -2264,6 +2271,50 @@ export function TextFileEditor({
 					textDecoration: "underline",
 				},
 			]);
+
+			riftTheme ??= EditorView.theme({
+				"&": {
+					// Material's body text size for Android.
+					fontSize: "16px",
+					height: "100%",
+					color: "var(--color-text)",
+					backgroundColor: "var(--color-bg)",
+				},
+				".cm-scroller": {
+					overflow: "auto",
+					// 24px lines, so each tap target in the line-picking gutter
+					// is 24px tall.
+					lineHeight: "1.5",
+					fontFamily:
+						"'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace",
+				},
+				".cm-content": {
+					caretColor: "var(--color-primary)",
+					// Room under the last line for what is drawn over the foot.
+					paddingBottom: "calc(4px + var(--editor-foot-inset, 0px))",
+				},
+				".cm-cursor, .cm-dropCursor": {
+					borderLeftColor: "var(--color-primary)",
+				},
+				".cm-selectionBackground, .cm-content ::selection": {
+					backgroundColor: "rgba(110, 168, 254, 0.28)",
+				},
+				".cm-activeLine": {
+					backgroundColor: "rgba(255, 255, 255, 0.04)",
+				},
+				".cm-gutters": {
+					color: "var(--color-text-muted)",
+					backgroundColor: "var(--color-surface)",
+					borderRight: "1px solid var(--color-border)",
+				},
+				".cm-activeLineGutter": {
+					backgroundColor: "var(--color-surface-raised)",
+					color: "var(--color-text)",
+				},
+				".cm-lineNumbers .cm-gutterElement": {
+					padding: "0 0.625rem 0 0.5rem",
+				},
+			});
 
 			const lineWrapCompartment = new Compartment();
 			const linePickingCompartment = new Compartment();
@@ -2351,49 +2402,7 @@ export function TextFileEditor({
 					view.scrollDOM.scrollTop += textTop(view, range.head) - top;
 					return true;
 				}),
-				EditorView.theme({
-					"&": {
-						// Material's body text size for Android.
-						fontSize: "16px",
-						height: "100%",
-						color: "var(--color-text)",
-						backgroundColor: "var(--color-bg)",
-					},
-					".cm-scroller": {
-						overflow: "auto",
-						// 24px lines, so each tap target in the line-picking gutter
-						// is 24px tall.
-						lineHeight: "1.5",
-						fontFamily:
-							"'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace",
-					},
-					".cm-content": {
-						caretColor: "var(--color-primary)",
-						// Room under the last line for what is drawn over the foot.
-						paddingBottom: "calc(4px + var(--editor-foot-inset, 0px))",
-					},
-					".cm-cursor, .cm-dropCursor": {
-						borderLeftColor: "var(--color-primary)",
-					},
-					".cm-selectionBackground, .cm-content ::selection": {
-						backgroundColor: "rgba(110, 168, 254, 0.28)",
-					},
-					".cm-activeLine": {
-						backgroundColor: "rgba(255, 255, 255, 0.04)",
-					},
-					".cm-gutters": {
-						color: "var(--color-text-muted)",
-						backgroundColor: "var(--color-surface)",
-						borderRight: "1px solid var(--color-border)",
-					},
-					".cm-activeLineGutter": {
-						backgroundColor: "var(--color-surface-raised)",
-						color: "var(--color-text)",
-					},
-					".cm-lineNumbers .cm-gutterElement": {
-						padding: "0 0.625rem 0 0.5rem",
-					},
-				}),
+				riftTheme,
 			];
 
 			if (staged && !readOnly && !deleted) {
