@@ -357,7 +357,10 @@ button.text-file-editor-name[aria-disabled="true"] {
 }
 
 /* Line picking: a gutter column of tap targets beside the line numbers. A
-   changed line's number is part of its target, so the column stays narrow. */
+   changed line's number is part of its target, so the column stays narrow.
+   A target fills its line's whole height, however many rows the line wraps
+   to, and draws its sign in a box one editor line (24px) tall at the top, so
+   the sign sits beside the line's number and first row. */
 .text-file-editor-surface .cm-pickGutter {
 	width: 2.25rem;
 	touch-action: manipulation;
@@ -365,12 +368,13 @@ button.text-file-editor-name[aria-disabled="true"] {
 
 .text-file-editor-surface .cm-pickTarget {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	justify-content: center;
+	box-sizing: border-box;
 	height: 100%;
 	font-size: 1.25rem;
 	font-weight: 700;
-	line-height: 1;
+	line-height: 1.5rem;
 	cursor: pointer;
 	user-select: none;
 	-webkit-tap-highlight-color: transparent;
@@ -382,8 +386,14 @@ button.text-file-editor-name[aria-disabled="true"] {
 }
 
 .text-file-editor-surface .cm-pickTarget--deletion {
+	/* The deleted-lines block's padding, so the sign meets its first line. */
+	padding-top: 0.125rem;
 	color: #ffa198;
 	background: rgba(248, 81, 73, 0.12);
+}
+
+.text-file-editor-surface .cm-pickTarget--joinedAbove {
+	padding-top: 0;
 }
 
 .text-file-editor-surface .cm-pickTarget--picked {

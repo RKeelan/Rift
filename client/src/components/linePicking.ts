@@ -206,6 +206,7 @@ class PickMarker extends GutterMarker {
 		readonly kind: PickKind,
 		readonly picked: boolean,
 		readonly waiting: boolean,
+		readonly joinedAbove = false,
 	) {
 		super();
 	}
@@ -216,7 +217,8 @@ class PickMarker extends GutterMarker {
 			other.line === this.line &&
 			other.kind === this.kind &&
 			other.picked === this.picked &&
-			other.waiting === this.waiting
+			other.waiting === this.waiting &&
+			other.joinedAbove === this.joinedAbove
 		);
 	}
 
@@ -226,7 +228,9 @@ class PickMarker extends GutterMarker {
 		const cell = document.createElement("div");
 		cell.className = `cm-pickTarget cm-pickTarget--${this.kind}${
 			this.picked ? " cm-pickTarget--picked" : ""
-		}${this.waiting ? " cm-pickTarget--waiting" : ""}`;
+		}${this.waiting ? " cm-pickTarget--waiting" : ""}${
+			this.joinedAbove ? " cm-pickTarget--joinedAbove" : ""
+		}`;
 		cell.dataset.pickLine = String(this.line);
 		cell.textContent = this.picked ? "✓" : this.kind === "line" ? "+" : "−";
 		return cell;
@@ -257,10 +261,13 @@ export interface LinePickerOptions {
 	 */
 	canPick: (state: EditorState) => boolean;
 	/**
-	 * The line a deleted-lines widget's lines are picked through, or null for
-	 * any other widget.
+	 * The line a deleted-lines widget's lines are picked through, and whether
+	 * the widget is joined to the one above it and so has no padding on top,
+	 * or null for any other widget.
 	 */
-	widgetPickLine: (widget: WidgetType) => number | null;
+	widgetPick: (
+		widget: WidgetType,
+	) => { line: number; joinedAbove: boolean } | null;
 }
 
 /**
@@ -272,7 +279,7 @@ export interface LinePickerOptions {
 export function linePickerGutter({
 	targets,
 	canPick,
-	widgetPickLine,
+	widgetPick,
 }: LinePickerOptions) {
 	// A press on a target leaves the cursor and the on-screen keyboard as they
 	// were.
@@ -309,13 +316,14 @@ export function linePickerGutter({
 			);
 		},
 		widgetMarker(view, widget) {
-			const line = widgetPickLine(widget);
-			if (line === null) return null;
+			const pick = widgetPick(widget);
+			if (pick === null) return null;
 			return new PickMarker(
-				line,
+				pick.line,
 				"deletion",
-				view.state.field(pickedLines).has(line),
+				view.state.field(pickedLines).has(pick.line),
 				!canPick(view.state),
+				pick.joinedAbove,
 			);
 		},
 		lineMarkerChange: (update) =>

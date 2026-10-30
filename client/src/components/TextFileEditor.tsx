@@ -2141,8 +2141,10 @@ export function TextFileEditor({
 				// The targets only name lines that staging acts on once git's diff
 				// describes the buffer, which also means the change context has loaded.
 				canPick: (state) => state.field(changeField).changes.matchesGitDiff,
-				widgetPickLine: (widget) =>
-					widget instanceof DeletedLinesWidget ? widget.pickLine : null,
+				widgetPick: (widget) =>
+					widget instanceof DeletedLinesWidget
+						? { line: widget.pickLine, joinedAbove: widget.joinedAbove }
+						: null,
 			});
 			// Picking lines and staging a change whole are offered together, since
 			// both need a Stage or Unstage that acts by line.

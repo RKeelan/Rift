@@ -2605,6 +2605,13 @@ describe("line picking", () => {
 			"cm-deletedChunk cm-deletedChunk--joinedAbove cm-deletedChunk--joinedBelow",
 			"cm-deletedChunk cm-deletedChunk--joinedAbove",
 		]);
+		// A block joined to the one above has no padding on top, so its target
+		// drops its own and the sign stays beside the block's first line.
+		expect(
+			[...container.querySelectorAll(".cm-pickTarget--deletion")].map(
+				(target) => target.classList.contains("cm-pickTarget--joinedAbove"),
+			),
+		).toEqual([false, true, true]);
 	});
 
 	test("picking a modified run's last line picks only the deleted line in its place", async () => {
