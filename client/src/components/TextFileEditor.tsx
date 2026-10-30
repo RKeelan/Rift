@@ -42,6 +42,7 @@ import {
 import { isChunkLoadError, reloadForStaleChunk } from "../staleChunk.ts";
 import { useErrorBanner } from "./ErrorBanner.tsx";
 import { LoadFailure } from "./LoadFailure.tsx";
+import { attachPullToRefresh, type PullToRefresh } from "./pullToRefresh.ts";
 import "./TextFileEditor.css";
 
 const FILE_MTIME_HEADER = "x-file-mtime-ms";
@@ -1590,6 +1591,26 @@ export function TextFileEditor({
 		null,
 	);
 
+	// A pull to refresh reloads as the menu's Reload does, and its indicator
+	// spins until the reload has answered: the text and its changes are shown,
+	// or the load failed. This runs before the load below, so the render that
+	// starts a reload, before the load has marked itself under way, cannot end
+	// the spin.
+	const pullRef = useRef<PullToRefresh | null>(null);
+	const pullLoadRef = useRef<number | null>(null);
+	const reloadBusy =
+		loading ||
+		(content !== null && !textShown) ||
+		(content !== null && !viewBuilt && error === null);
+	useEffect(() => {
+		const startedAt = pullLoadRef.current;
+		if (startedAt === null || reloadBusy || loadCountRef.current <= startedAt) {
+			return;
+		}
+		pullLoadRef.current = null;
+		pullRef.current?.finish();
+	});
+
 	useEffect(() => {
 		let active = true;
 		const controller = new AbortController();
@@ -2774,16 +2795,57 @@ export function TextFileEditor({
 	// An editor that is gone holds no edits.
 	useEffect(() => () => onDirtyChangeRef.current?.(false), []);
 
+	// Says whether it reloaded, which it does not when the edits are kept.
 	const handleReload = useCallback(() => {
 		if (dirty && !window.confirm("Discard unsaved changes?")) {
-			return;
+			return false;
 		}
 		if (dirty && draftTargetRef.current) {
 			clearDraft(draftTargetRef.current.repo, draftTargetRef.current.path);
 		}
 		setReloadToken((value) => value + 1);
 		onReload?.();
+		return true;
 	}, [dirty, onReload]);
+
+	// The menu's Reload and a pull to refresh wait for the same things,
+	// including a stage or unstage under way, the editor's or the page's for
+	// the whole file, whose answer redraws the file.
+	const reloadDisabled =
+		loading || saving || staging || unstaging || fileAction?.pending === true;
+	const rootRef = useRef<HTMLDivElement>(null);
+	const pullIndicatorRef = useRef<HTMLDivElement>(null);
+	const pullGuardRef = useRef<{
+		canStart: () => boolean;
+		refresh: () => boolean;
+	}>({ canStart: () => false, refresh: () => false });
+	useEffect(() => {
+		pullGuardRef.current = {
+			canStart: () => !reloadDisabled && content !== null,
+			refresh: () => {
+				if (reloadDisabled || !handleReload()) return false;
+				pullLoadRef.current = loadCountRef.current;
+				return true;
+			},
+		};
+	});
+	useEffect(() => {
+		const root = rootRef.current;
+		const indicator = pullIndicatorRef.current;
+		if (!root || !indicator) return;
+		const pull = attachPullToRefresh({
+			root,
+			indicator,
+			scroller: () => viewRef.current?.scrollDOM ?? null,
+			canStart: () => pullGuardRef.current.canStart(),
+			refresh: () => pullGuardRef.current.refresh(),
+		});
+		pullRef.current = pull;
+		return () => {
+			pull.destroy();
+			pullRef.current = null;
+		};
+	}, []);
 
 	const restoreDraft = useCallback(() => {
 		const replaceDoc = replaceDocRef.current;
@@ -3312,7 +3374,18 @@ export function TextFileEditor({
 	const waitingForContext = content !== null && !textShown;
 
 	return (
-		<div className="text-file-editor">
+		<div className="text-file-editor" ref={rootRef}>
+			<div className="text-file-editor-pull" aria-hidden="true">
+				<div className="text-file-editor-pull-indicator" ref={pullIndicatorRef}>
+					<svg
+						viewBox="0 0 24 24"
+						className="text-file-editor-pull-arc"
+						aria-hidden="true"
+					>
+						<circle cx="12" cy="12" r="8" pathLength="100" />
+					</svg>
+				</div>
+			</div>
 			{(loading ||
 				waitingForContext ||
 				(content !== null && !viewBuilt && error === null)) && (
@@ -3511,9 +3584,9 @@ export function TextFileEditor({
 								type="button"
 								role="menuitem"
 								className="text-file-editor-menu-item"
-								aria-disabled={loading || saving}
+								aria-disabled={reloadDisabled}
 								onClick={() => {
-									if (loading || saving) return;
+									if (reloadDisabled) return;
 									setMenuOpen(false);
 									handleReload();
 								}}

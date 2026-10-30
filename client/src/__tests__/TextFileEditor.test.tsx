@@ -7141,3 +7141,240 @@ describe("when the server doesn't answer", () => {
 		);
 	});
 });
+
+describe("pull to refresh", () => {
+	const originalFetch = globalThis.fetch;
+	const originalConfirm = window.confirm;
+	let contentUrls: string[] = [];
+	let onDisk = "";
+	// While set, a load waits for it before it answers.
+	let holdLoad: Promise<void> | null = null;
+
+	beforeEach(() => {
+		contentUrls = [];
+		onDisk = "alpha\nbeta\n";
+		holdLoad = null;
+		globalThis.fetch = (async (input: string) => {
+			contentUrls.push(input);
+			if (holdLoad) await holdLoad;
+			return new Response(onDisk, { headers: { "x-file-mtime-ms": "1" } });
+		}) as unknown as typeof fetch;
+	});
+
+	afterEach(() => {
+		cleanup();
+		globalThis.fetch = originalFetch;
+		window.confirm = originalConfirm;
+	});
+
+	async function renderEditor(
+		props: Partial<Parameters<typeof TextFileEditor>[0]> = {},
+	) {
+		const { container } = render(
+			<TextFileEditor filePath="notes.txt" repo="test-repo" {...props} />,
+		);
+		await waitFor(() => {
+			expect(container.querySelector(".cm-content")).not.toBeNull();
+		});
+		return container;
+	}
+
+	function touch(target: Element, type: string, y: number | null) {
+		const event = new Event(type, { bubbles: true });
+		Object.defineProperty(event, "touches", {
+			value: y === null ? [] : [{ identifier: 0, clientX: 50, clientY: y }],
+		});
+		act(() => {
+			target.dispatchEvent(event);
+		});
+	}
+
+	// A finger drawn down 300px over the text, which is past the threshold.
+	function pull(container: HTMLElement) {
+		const text = container.querySelector(".cm-line") as Element;
+		touch(text, "touchstart", 100);
+		touch(text, "touchmove", 110);
+		touch(text, "touchmove", 410);
+		touch(text, "touchend", null);
+	}
+
+	const indicatorState = (container: HTMLElement) =>
+		(container.querySelector(".text-file-editor-pull-indicator") as HTMLElement)
+			.dataset.state;
+
+	async function shownText(container: HTMLElement) {
+		const { EditorView } = await import("@codemirror/view");
+		const editor = container.querySelector<HTMLElement>(".cm-editor");
+		return editor ? EditorView.findFromDOM(editor)?.state.doc.toString() : null;
+	}
+
+	test("reloads as the menu's Reload does, spinning until the reload answers", async () => {
+		let reloads = 0;
+		const container = await renderEditor({
+			onReload: () => {
+				reloads += 1;
+			},
+		});
+		onDisk = "theirs\n";
+		let answer = () => {};
+		holdLoad = new Promise((resolve) => {
+			answer = resolve;
+		});
+
+		pull(container);
+
+		await waitFor(() => expect(contentUrls.length).toBe(2));
+		expect(contentUrls[1]).toContain("_reload=1");
+		expect(reloads).toBe(1);
+		expect(indicatorState(container)).toBe("refreshing");
+
+		await act(async () => {
+			answer();
+		});
+		await waitFor(() => expect(indicatorState(container)).toBe("done"));
+		expect(await shownText(container)).toBe("theirs\n");
+	});
+
+	test("spins until the reloaded text's changes are drawn, not only until the text loads", async () => {
+		// The page rereads the file's diff on a reload, and hands it over once
+		// it lands, as FilesPage does.
+		let handOver = () => {};
+		function Page() {
+			const [diffLoading, setDiffLoading] = useState(false);
+			handOver = () => setDiffLoading(false);
+			return (
+				<TextFileEditor
+					filePath="notes.txt"
+					repo="test-repo"
+					onReload={() => setDiffLoading(true)}
+					{...(diffLoading
+						? { changeDiffLoading: true }
+						: {
+								comparisonContent: "alpha\nbeta\n",
+								changeDiff:
+									onDisk === "alpha\nbeta\n"
+										? ""
+										: "@@ -1,2 +1,2 @@\n-alpha\n+ALPHA\n beta\n",
+								changeType: "modified" as const,
+							})}
+				/>
+			);
+		}
+		const { container } = render(<Page />);
+		await waitFor(() => {
+			expect(container.querySelector(".cm-content")).not.toBeNull();
+		});
+		onDisk = "ALPHA\nbeta\n";
+
+		pull(container);
+
+		await waitFor(() => expect(contentUrls.length).toBe(2));
+		// The text has loaded, but its changes have not.
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(await shownText(container)).toBe("ALPHA\nbeta\n");
+		expect(container.querySelector(".cm-changedLine--added")).toBeNull();
+		expect(indicatorState(container)).toBe("refreshing");
+
+		act(() => handOver());
+
+		await waitFor(() => expect(indicatorState(container)).toBe("done"));
+		expect(container.querySelector(".cm-changedLine--added")?.textContent).toBe(
+			"ALPHA",
+		);
+	});
+
+	for (const props of [
+		{ staged: false, label: "Stage the change at line 1", method: "stage" },
+		{ staged: true, label: "Unstage the change at line 1", method: "unstage" },
+	]) {
+		test(`neither a pull nor Reload starts while a change is being ${props.method}d`, async () => {
+			onDisk = "ALPHA\nbeta\n";
+			// The stage or unstage is held back until released.
+			let release = () => {};
+			const held = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const writes: string[] = [];
+			globalThis.fetch = (async (input: string, init?: RequestInit) => {
+				if (init?.method === "POST") {
+					writes.push(input);
+					await held;
+					return new Response(JSON.stringify({ files: [] }), {
+						headers: { "Content-Type": "application/json" },
+					});
+				}
+				contentUrls.push(input);
+				return new Response(onDisk, { headers: { "x-file-mtime-ms": "1" } });
+			}) as unknown as typeof fetch;
+			const container = await renderEditor({
+				staged: props.staged,
+				comparisonContent: "alpha\nbeta\n",
+				changeDiff: "@@ -1,2 +1,2 @@\n-alpha\n+ALPHA\n beta\n",
+				changeType: "modified",
+				onStaged: () => {},
+				onUnstaged: () => {},
+			});
+
+			fireEvent.click(await enabledButton(props.label));
+			await waitFor(() => expect(writes.length).toBe(1));
+			pull(container);
+			fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+			const reload = screen.getByRole("menuitem", { name: "Reload" });
+			expect(greyed(reload)).toBe(true);
+			fireEvent.click(reload);
+
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(contentUrls.length).toBe(1);
+			expect(indicatorState(container)).toBe("hidden");
+
+			await act(async () => {
+				release();
+			});
+		});
+	}
+
+	test("asks before discarding unsaved edits, as Reload does", async () => {
+		const container = await renderEditor();
+		const { EditorView } = await import("@codemirror/view");
+		const view = EditorView.findFromDOM(
+			container.querySelector(".cm-editor") as HTMLElement,
+		);
+		if (!view) throw new Error("editor view not found");
+		act(() => {
+			view.dispatch({ changes: { from: 0, insert: "mine " } });
+		});
+		const asked: string[] = [];
+		window.confirm = (message?: string) => {
+			asked.push(String(message));
+			return false;
+		};
+
+		pull(container);
+
+		expect(asked).toEqual(["Discard unsaved changes?"]);
+		expect(contentUrls.length).toBe(1);
+		expect(view.state.doc.toString()).toBe("mine alpha\nbeta\n");
+		expect(indicatorState(container)).toBe("hidden");
+
+		window.confirm = () => true;
+		onDisk = "theirs\n";
+		// The indicator finishes going back before another pull can start.
+		await new Promise((resolve) => setTimeout(resolve, 250));
+		pull(container);
+		await waitFor(async () =>
+			expect(await shownText(container)).toBe("theirs\n"),
+		);
+	});
+
+	test("does nothing when the text is scrolled down", async () => {
+		const container = await renderEditor();
+		const scroller = container.querySelector(".cm-scroller") as HTMLElement;
+		Object.defineProperty(scroller, "scrollTop", { value: 40 });
+
+		pull(container);
+
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(contentUrls.length).toBe(1);
+		expect(indicatorState(container)).toBe("hidden");
+	});
+});
