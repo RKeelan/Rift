@@ -3612,7 +3612,7 @@ describe("change strips", () => {
 		);
 
 		await waitFor(() => {
-			expect(strips(container)).toEqual([["Line 1", "Stage"]]);
+			expect(strips(container)).toEqual([["Line 1", "Stage File"]]);
 		});
 		const strip = container.querySelector(".cm-changeStrip") as HTMLElement;
 		// The press takes focus from the editor, so it raises no keyboard.
@@ -3620,7 +3620,7 @@ describe("change strips", () => {
 		expect(fireEvent.mouseDown(strip)).toBe(false);
 		expect(document.activeElement === view.contentDOM).toBe(false);
 
-		fireEvent.click(await enabledButton("Stage the change at line 1"));
+		fireEvent.click(await enabledButton("Stage File"));
 
 		await waitFor(() => {
 			expect(requests.length).toBe(1);

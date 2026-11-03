@@ -3823,13 +3823,11 @@ describe("staging and unstaging from the editor", () => {
 				stagedDiff: "",
 			};
 			serveWaking(() => UNTRACKED, { status: true });
-			const { container } = await openAt(false, ["Stage the change at line 1"]);
+			const { container } = await openAt(false, ["Stage File"]);
 			const action = () => menuItem(container, "Stage file");
 			expect(greyed(action())).toBe(false);
 
-			fireEvent.click(
-				screen.getByRole("button", { name: "Stage the change at line 1" }),
-			);
+			fireEvent.click(screen.getByRole("button", { name: "Stage File" }));
 
 			await saidInBanner();
 			expect(greyed(action())).toBe(true);
@@ -4326,7 +4324,7 @@ describe("saving from the editor", () => {
 		) as unknown as typeof fetch;
 		const { container } = renderFilesPage(["/files?path=new.txt&staged=false"]);
 		await waitFor(() => {
-			expect(strips(container)).toEqual(["Stage the change at line 1"]);
+			expect(strips(container)).toEqual(["Stage File"]);
 		});
 		const { EditorView } = await import("@codemirror/view");
 		const editor = EditorView.findFromDOM(
@@ -4341,7 +4339,7 @@ describe("saving from the editor", () => {
 
 		await waitFor(() => {
 			expect(screen.queryByText("Unsaved changes") === null).toBe(true);
-			expect(strips(container)).toEqual(["Stage the change at line 1"]);
+			expect(strips(container)).toEqual(["Stage File"]);
 		});
 		expect(
 			container.querySelectorAll(

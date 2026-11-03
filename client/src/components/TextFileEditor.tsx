@@ -1844,6 +1844,7 @@ export function TextFileEditor({
 				constructor(
 					readonly region: ChangeRegion,
 					readonly enabled: boolean,
+					readonly stagesFile: boolean,
 				) {
 					super();
 				}
@@ -1852,7 +1853,8 @@ export function TextFileEditor({
 					return (
 						other.region.start === this.region.start &&
 						other.region.end === this.region.end &&
-						other.enabled === this.enabled
+						other.enabled === this.enabled &&
+						other.stagesFile === this.stagesFile
 					);
 				}
 
@@ -1873,7 +1875,6 @@ export function TextFileEditor({
 					const button = document.createElement("button");
 					button.type = "button";
 					button.className = "cm-changeStripButton";
-					button.textContent = staged ? "Unstage" : "Stage";
 					// The strip is redrawn in place as its change moves or its button
 					// is enabled, so the button reads its change from the strip. It
 					// is marked disabled rather than made so, because a disabled
@@ -1900,9 +1901,16 @@ export function TextFileEditor({
 					strip.dataset.start = String(start);
 					strip.dataset.end = String(end);
 					label.textContent = `Line ${start}`;
+					button.textContent = this.stagesFile
+						? "Stage File"
+						: staged
+							? "Unstage"
+							: "Stage";
 					button.setAttribute(
 						"aria-label",
-						`${staged ? "Unstage" : "Stage"} the change at line ${start}`,
+						this.stagesFile
+							? "Stage File"
+							: `${staged ? "Unstage" : "Stage"} the change at line ${start}`,
 					);
 					button.setAttribute("aria-disabled", String(!this.enabled));
 					return true;
@@ -2025,6 +2033,8 @@ export function TextFileEditor({
 					strips: changes.matchesGitDiff ? regions : [],
 					// Whether git's diff has placed the strips since the file loaded.
 					stripsPlaced: changes.matchesGitDiff,
+					// An untracked file is one change, so its strip stages all of it.
+					stripStagesFile: !staged && changeType === "untracked",
 					targets: getPickTargets(changes, doc.lines),
 					// The blob ids of the git diff these targets were read from, kept
 					// beside them so a stage or unstage names the diff whose line
@@ -2100,7 +2110,7 @@ export function TextFileEditor({
 			function buildChangeStrips(
 				state: import("@codemirror/state").EditorState,
 			) {
-				const { strips } = state.field(changeField);
+				const { strips, stripStagesFile } = state.field(changeField);
 				const enabled = state.field(stripsEnabled);
 				return Decoration.set(
 					strips.map((region) =>
@@ -2108,7 +2118,7 @@ export function TextFileEditor({
 							block: true,
 							// Above the deleted lines that share the region's first line.
 							side: -2,
-							widget: new ChangeStripWidget(region, enabled),
+							widget: new ChangeStripWidget(region, enabled, stripStagesFile),
 						}).range(state.doc.line(region.start).from),
 					),
 					true,
