@@ -156,6 +156,28 @@ export function rangesCoverTarget(
 }
 
 /**
+ * The lines from `start` to `end` that the inclusive line ranges cover and that
+ * name a pick target, as sorted, inclusive spans.
+ */
+export function targetRangesWithin(
+	ranges: readonly [number, number][],
+	targets: PickTargets,
+	start: number,
+	end: number,
+): [number, number][] {
+	const covered: number[] = [];
+	for (const [from, to] of ranges) {
+		const last = Math.min(to, end);
+		for (let line = Math.max(from, start); line <= last; line += 1) {
+			if (targets.lines.has(line) || targets.deletions.has(line)) {
+				covered.push(line);
+			}
+		}
+	}
+	return pickedLinesToRanges(covered);
+}
+
+/**
  * Counts the changed lines the picks cover, for the Stage and Unstage labels.
  * A picked added line counts once, taking any deleted lines that go with it
  * along as one modified line. A picked deletion with no added line of its own

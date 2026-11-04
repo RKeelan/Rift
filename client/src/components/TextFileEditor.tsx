@@ -666,6 +666,15 @@ export function getLineChanges(
 	return changes;
 }
 
+/** How long after a strip staged part of a change the strips ignore taps. */
+const STRIP_DOUBLE_TAP_MS = 400;
+
+/** The lines of a change picked or selected, and which of the two they were. */
+interface SelectedWithin {
+	ranges: [number, number][];
+	fromSelection: boolean;
+}
+
 /**
  * Turns the editor's selection into inclusive, 1-based line ranges for staging
  * when no lines are picked in the gutter. A cursor selects nothing, so moving
@@ -1500,8 +1509,12 @@ export function TextFileEditor({
 		// lines of, or null while git's diff does not describe the buffer.
 		diffBlobs: () => string | null;
 		clear: () => void;
-		// Drops the picks within a change that has just been staged whole.
+		// Drops the picks within a change that has just been staged from its strip.
 		unpick: (region: ChangeRegion) => void;
+		// The lines of a change that its strip acts on instead of the whole change.
+		selectedWithin: (region: ChangeRegion) => SelectedWithin | null;
+		// Whether the selection holds changed lines outside a change.
+		selectionBeyond: (region: ChangeRegion) => boolean;
 	} | null>(null);
 	const [pickedCount, setPickedCount] = useState(0);
 	// Without picks, Stage and Unstage act on a selection, offered only when it
@@ -1511,8 +1524,10 @@ export function TextFileEditor({
 	// is out. Once the lines are staged or unstaged, a selection left as it was
 	// gives way to a cursor at its end, so typing goes in after it rather than
 	// over it, and the bar, its picks cleared, does not go on to offer the
-	// selection's lines. One changed meanwhile stays, and a stage or unstage
-	// from a change's strip leaves the selection alone.
+	// selection's lines. One changed meanwhile stays. A stage or unstage from a
+	// change's strip leaves the selection alone, unless it acts on the selection
+	// and the selection holds no other change's lines, which would otherwise
+	// lose their selection and leave their own strip offering the whole change.
 	const selectionHoldRef = useRef<{
 		hold: () => void;
 		release: (collapse: boolean) => void;
@@ -1583,6 +1598,10 @@ export function TextFileEditor({
 	// Each change gets a strip above it whose button stages or unstages that
 	// change alone. The strips are drawn by the editor, and reach the page's
 	// state through these refs.
+	// Staging part of a change leaves its strip where it was, relabelled to act
+	// on the rest of the change, so the second tap of a double tap would stage
+	// lines nobody chose. Strips ignore taps until this time.
+	const stripTapsIgnoredUntilRef = useRef(0);
 	const runRegionActionRef = useRef<((region: ChangeRegion) => void) | null>(
 		null,
 	);
@@ -1805,6 +1824,7 @@ export function TextFileEditor({
 				pickedLines,
 				pickedLinesToRanges,
 				rangesCoverTarget,
+				targetRangesWithin,
 				togglePickedLine,
 			} = await import("./linePicking.ts");
 
@@ -1845,6 +1865,7 @@ export function TextFileEditor({
 					readonly region: ChangeRegion,
 					readonly enabled: boolean,
 					readonly stagesFile: boolean,
+					readonly stagesLines: boolean,
 				) {
 					super();
 				}
@@ -1854,7 +1875,8 @@ export function TextFileEditor({
 						other.region.start === this.region.start &&
 						other.region.end === this.region.end &&
 						other.enabled === this.enabled &&
-						other.stagesFile === this.stagesFile
+						other.stagesFile === this.stagesFile &&
+						other.stagesLines === this.stagesLines
 					);
 				}
 
@@ -1881,6 +1903,7 @@ export function TextFileEditor({
 					// control drops the press before the strip can swallow it.
 					button.addEventListener("click", () => {
 						if (button.getAttribute("aria-disabled") === "true") return;
+						if (performance.now() < stripTapsIgnoredUntilRef.current) return;
 						// Only a strip placed by git's diff names lines staging acts on.
 						if (!view.state.field(changeField).changes.matchesGitDiff) return;
 						runRegionActionRef.current?.({
@@ -1901,16 +1924,19 @@ export function TextFileEditor({
 					strip.dataset.start = String(start);
 					strip.dataset.end = String(end);
 					label.textContent = `Line ${start}`;
-					button.textContent = this.stagesFile
-						? "Stage File"
-						: staged
-							? "Unstage"
-							: "Stage";
+					const verb = staged ? "Unstage" : "Stage";
+					button.textContent = this.stagesLines
+						? `${verb} Lines`
+						: this.stagesFile
+							? "Stage File"
+							: verb;
 					button.setAttribute(
 						"aria-label",
-						this.stagesFile
-							? "Stage File"
-							: `${staged ? "Unstage" : "Stage"} the change at line ${start}`,
+						this.stagesLines
+							? `${verb} the selected lines of the change at line ${start}`
+							: this.stagesFile
+								? "Stage File"
+								: `${verb} the change at line ${start}`,
 					);
 					button.setAttribute("aria-disabled", String(!this.enabled));
 					return true;
@@ -2107,6 +2133,33 @@ export function TextFileEditor({
 				);
 			}
 
+			// The lines of a change that its strip acts on instead of the whole
+			// change: those picked within it, or else those selected within it.
+			// Only git's diff names lines that staging acts on.
+			function selectedWithin(
+				state: import("@codemirror/state").EditorState,
+				{ start, end }: ChangeRegion,
+			): SelectedWithin | null {
+				const { changes, targets } = state.field(changeField);
+				if (!changes.matchesGitDiff) return null;
+				const picked = targetRangesWithin(
+					pickedLinesToRanges(state.field(pickedLines)),
+					targets,
+					start,
+					end,
+				);
+				if (picked.length > 0) return { ranges: picked, fromSelection: false };
+				const selected = targetRangesWithin(
+					selectionToRanges(state),
+					targets,
+					start,
+					end,
+				);
+				return selected.length > 0
+					? { ranges: selected, fromSelection: true }
+					: null;
+			}
+
 			function buildChangeStrips(
 				state: import("@codemirror/state").EditorState,
 			) {
@@ -2118,7 +2171,12 @@ export function TextFileEditor({
 							block: true,
 							// Above the deleted lines that share the region's first line.
 							side: -2,
-							widget: new ChangeStripWidget(region, enabled, stripStagesFile),
+							widget: new ChangeStripWidget(
+								region,
+								enabled,
+								stripStagesFile,
+								selectedWithin(state, region) !== null,
+							),
 						}).range(state.doc.line(region.start).from),
 					),
 					true,
@@ -2188,8 +2246,9 @@ export function TextFileEditor({
 			// both need a Stage or Unstage that acts by line.
 			const lineActions = [
 				pickerGutter,
-				EditorView.decorations.compute([changeField, stripsEnabled], (state) =>
-					buildChangeStrips(state),
+				EditorView.decorations.compute(
+					[changeField, stripsEnabled, pickedLines, "selection"],
+					(state) => buildChangeStrips(state),
 				),
 			];
 
@@ -2514,6 +2573,20 @@ export function TextFileEditor({
 					return live.length > 0 ? pickedLinesToRanges(live) : null;
 				},
 				diffBlobs: () => view.state.field(changeField).diffBlobs,
+				selectedWithin: (region) => selectedWithin(view.state, region),
+				selectionBeyond: ({ start, end }) => {
+					const selection = selectionToRanges(view.state);
+					const { targets } = view.state.field(changeField);
+					return (
+						targetRangesWithin(selection, targets, 1, start - 1).length > 0 ||
+						targetRangesWithin(
+							selection,
+							targets,
+							end + 1,
+							view.state.doc.lines,
+						).length > 0
+					);
+				},
 				clear: () => {
 					view.dispatch({ effects: clearPickedLines.of(null) });
 				},
@@ -3023,8 +3096,9 @@ export function TextFileEditor({
 		staged,
 	]);
 
-	// Stages the given change whole, or else the picked or selected lines, or
-	// given "file", an untracked file whole.
+	// Stages the lines picked or selected within the given change, or else all
+	// of it. With no change given, stages the picked or selected lines, and given
+	// "file", an untracked file whole.
 	const handleStage = useCallback(
 		async (target?: ChangeRegion | "file") => {
 			const wholeFile = target === "file";
@@ -3043,6 +3117,7 @@ export function TextFileEditor({
 			setStagingFile(wholeFile);
 			setError(null);
 			let holdsSelection = false;
+			let actsOnPart = false;
 			let handedToPage = false;
 
 			try {
@@ -3056,24 +3131,35 @@ export function TextFileEditor({
 				} = {
 					path: filePath,
 				};
-				// A change stages exactly the change's lines, or the picked ones, or
-				// the selected ones when nothing is picked. Each way it names the git
-				// diff those line numbers come from, so the server refuses rather
-				// than staging whatever lines now sit at them; an untracked file's
-				// come from its diff against nothing, which the server reads in its
-				// place. An untracked file staged whole names the version on screen
-				// by its modification time instead, so it stages whether or not its
-				// diff has arrived, or describes the buffer.
+				// A change's strip stages the lines picked or selected within the
+				// change, or else all its lines. The action bar stages the picked
+				// lines, or the selected ones when nothing is picked. Each way it
+				// names the git diff those line numbers come from, so the server
+				// refuses rather than staging whatever lines now sit at them; an
+				// untracked file's come from its diff against nothing, which the
+				// server reads in its place. An untracked file staged whole names
+				// the version on screen by its modification time instead, so it
+				// stages whether or not its diff has arrived, or describes the
+				// buffer.
 				if (wholeFile) {
 					if (mtimeMs !== null) {
 						body.expectedMtimeMs = mtimeMs;
 					}
 				} else {
+					const within = region
+						? pickerRef.current?.selectedWithin(region)
+						: null;
 					const picked = region ? null : pickerRef.current?.ranges();
-					holdsSelection = !region;
-					body.ranges = region
-						? [[region.start, region.end]]
-						: (picked ?? selectionToRanges(viewRef.current.state));
+					actsOnPart = within != null;
+					holdsSelection =
+						!region ||
+						(within?.fromSelection === true &&
+							pickerRef.current?.selectionBeyond(region) === false);
+					body.ranges =
+						within?.ranges ??
+						(region
+							? [[region.start, region.end]]
+							: (picked ?? selectionToRanges(viewRef.current.state)));
 					if (body.ranges.length === 0) return;
 					const blobs = pickerRef.current?.diffBlobs() ?? null;
 					if (blobs !== null) {
@@ -3108,9 +3194,13 @@ export function TextFileEditor({
 				}
 				const { files, context } = (await response.json()) as StageAnswer;
 
+				if (actsOnPart) {
+					stripTapsIgnoredUntilRef.current =
+						performance.now() + STRIP_DOUBLE_TAP_MS;
+				}
 				// Staging leaves the buffer as it was, so picks in other changes
-				// still name their lines, and a change staged whole drops only its
-				// own.
+				// still name their lines, and a change staged from its strip drops
+				// only its own.
 				if (region) {
 					pickerRef.current?.unpick(region);
 				} else {
@@ -3167,7 +3257,8 @@ export function TextFileEditor({
 		],
 	);
 
-	// Unstages the given change whole, or else the picked or selected lines.
+	// Unstages the lines picked or selected within the given change, or else all
+	// of it. With no change given, unstages the picked or selected lines.
 	const handleUnstage = useCallback(
 		async (region?: ChangeRegion) => {
 			// A file that unstages whole has no changes to unstage on their own.
@@ -3178,11 +3269,18 @@ export function TextFileEditor({
 			let holdsSelection = false;
 
 			try {
-				// A staged change unstages exactly the change's lines, or the picked
-				// ones, or the selected ones when nothing is picked, and names the
-				// staged diff those line numbers come from, as staging does.
+				// A change's strip unstages the lines picked or selected within the
+				// change, or else all its lines. The action bar unstages the picked
+				// lines, or the selected ones when nothing is picked. Each way it
+				// names the staged diff those line numbers come from, as staging does.
+				const within = region
+					? pickerRef.current?.selectedWithin(region)
+					: null;
 				const picked = region ? null : pickerRef.current?.ranges();
-				holdsSelection = !region;
+				holdsSelection =
+					!region ||
+					(within?.fromSelection === true &&
+						pickerRef.current?.selectionBeyond(region) === false);
 				const body: {
 					path: string;
 					ranges: [number, number][];
@@ -3190,9 +3288,11 @@ export function TextFileEditor({
 					context: { head: boolean };
 				} = {
 					path: filePath,
-					ranges: region
-						? [[region.start, region.end]]
-						: (picked ?? selectionToRanges(viewRef.current.state)),
+					ranges:
+						within?.ranges ??
+						(region
+							? [[region.start, region.end]]
+							: (picked ?? selectionToRanges(viewRef.current.state))),
 					context: { head: askForHead },
 				};
 				if (body.ranges.length === 0) return;
@@ -3222,6 +3322,10 @@ export function TextFileEditor({
 				}
 				const { files, context } = (await response.json()) as StageAnswer;
 
+				if (within) {
+					stripTapsIgnoredUntilRef.current =
+						performance.now() + STRIP_DOUBLE_TAP_MS;
+				}
 				pickerRef.current?.clear();
 				if (holdsSelection) selectionHoldRef.current?.release(true);
 				// The index just changed, and the page hands the view its new text

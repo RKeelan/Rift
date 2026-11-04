@@ -3391,7 +3391,9 @@ describe("change strips", () => {
 		await tap(container, 5);
 		await screen.findByRole("button", { name: "Stage 2 lines" });
 
-		fireEvent.click(await enabledButton("Stage the change at line 2"));
+		fireEvent.click(
+			await enabledButton("Stage the selected lines of the change at line 2"),
+		);
 
 		await waitFor(() => {
 			expect(requests.length).toBe(1);
@@ -3402,6 +3404,382 @@ describe("change strips", () => {
 			context: { head: false },
 		});
 		expect(await enabledButton("Stage 1 line")).toBeDefined();
+	});
+
+	test("reads Stage Lines only for a change with lines picked within it", async () => {
+		const { container } = await renderWithStrips();
+		await enabledButton("Stage the change at line 5");
+
+		await tap(container, 6);
+
+		await waitFor(() => {
+			expect(strips(container)).toEqual([
+				["Line 2", "Stage"],
+				["Line 5", "Stage Lines"],
+				["Line 9", "Stage"],
+			]);
+		});
+
+		await tap(container, 6);
+
+		await waitFor(() => {
+			expect(strips(container)).toEqual([
+				["Line 2", "Stage"],
+				["Line 5", "Stage"],
+				["Line 9", "Stage"],
+			]);
+		});
+	});
+
+	test("stages only the picked lines of its change", async () => {
+		const { container, requests } = await renderWithStrips();
+		await tap(container, 2);
+		await tap(container, 6);
+		await screen.findByRole("button", { name: "Stage 2 lines" });
+
+		fireEvent.click(
+			await enabledButton("Stage the selected lines of the change at line 5"),
+		);
+
+		await waitFor(() => {
+			expect(requests.length).toBe(1);
+		});
+		expect(requests[0].body).toEqual({
+			path: "notes.txt",
+			ranges: [[6, 6]],
+			context: { head: false },
+		});
+		expect(await enabledButton("Stage 1 line")).toBeDefined();
+	});
+
+	test("stages only the selected lines of its change, and gives the selection up for a cursor", async () => {
+		let staged = 0;
+		const { container, view, requests } = await renderWithStrips({
+			onStaged: () => {
+				staged += 1;
+			},
+		});
+		await enabledButton("Stage the change at line 5");
+		// From the unchanged line 4 to line 5, so the selection holds one of the
+		// change's two lines.
+		selectLines(view, 4, 5);
+
+		await waitFor(() => {
+			expect(strips(container)).toEqual([
+				["Line 2", "Stage"],
+				["Line 5", "Stage Lines"],
+				["Line 9", "Stage"],
+			]);
+		});
+		fireEvent.click(
+			await enabledButton("Stage the selected lines of the change at line 5"),
+		);
+
+		await waitFor(() => {
+			expect(staged).toBe(1);
+		});
+		expect(requests[0].body).toEqual({
+			path: "notes.txt",
+			ranges: [[5, 5]],
+			context: { head: false },
+		});
+		expect(view.state.selection.main.empty).toBe(true);
+	});
+
+	test("ignores the second tap of a double tap, which would stage lines nobody chose", async () => {
+		let staged = 0;
+		const { container, requests } = await renderWithStrips({
+			onStaged: () => {
+				staged += 1;
+			},
+		});
+		await enabledButton("Stage the change at line 5");
+		await tap(container, 5);
+
+		const button = await enabledButton(
+			"Stage the selected lines of the change at line 5",
+		);
+		fireEvent.click(button);
+		await waitFor(() => {
+			expect(staged).toBe(1);
+		});
+
+		// The same button, now acting on the whole change.
+		const whole = await enabledButton("Stage the change at line 5");
+		expect(whole).toBe(button);
+		fireEvent.click(whole);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(requests.length).toBe(1);
+
+		// A later tap is a tap of its own.
+		await new Promise((resolve) => setTimeout(resolve, 450));
+		fireEvent.click(whole);
+		await waitFor(() => {
+			expect(requests.length).toBe(2);
+		});
+	});
+
+	test("keeps a selection that holds another change's lines, so that change's strip still acts on them alone", async () => {
+		let staged = 0;
+		const { container, view, requests } = await renderWithStrips({
+			onStaged: () => {
+				staged += 1;
+			},
+		});
+		await enabledButton("Stage the change at line 5");
+		selectLines(view, 2, 5);
+		const selection = view.state.selection;
+
+		await waitFor(() => {
+			expect(strips(container).map(([, button]) => button)).toEqual([
+				"Stage Lines",
+				"Stage Lines",
+				"Stage",
+			]);
+		});
+		fireEvent.click(
+			await enabledButton("Stage the selected lines of the change at line 2"),
+		);
+
+		await waitFor(() => {
+			expect(staged).toBe(1);
+		});
+		expect(requests[0].body).toEqual({
+			path: "notes.txt",
+			ranges: [[2, 2]],
+			context: { head: false },
+		});
+		expect(view.state.selection.eq(selection)).toBe(true);
+		expect(strips(container)[1]).toEqual(["Line 5", "Stage Lines"]);
+	});
+
+	test("takes picks over a selection in the same change", async () => {
+		const { container, view, requests } = await renderWithStrips();
+		await enabledButton("Stage the change at line 5");
+		await tap(container, 6);
+		selectLines(view, 5);
+
+		fireEvent.click(
+			await enabledButton("Stage the selected lines of the change at line 5"),
+		);
+
+		await waitFor(() => {
+			expect(requests.length).toBe(1);
+		});
+		expect(requests[0].body).toEqual({
+			path: "notes.txt",
+			ranges: [[6, 6]],
+			context: { head: false },
+		});
+	});
+
+	test("takes a pick in one change and a selection in another each for its own strip", async () => {
+		const { container, view, requests } = await renderWithStrips();
+		await enabledButton("Stage the change at line 5");
+		await tap(container, 2);
+		selectLines(view, 6);
+
+		fireEvent.click(
+			await enabledButton("Stage the selected lines of the change at line 5"),
+		);
+
+		await waitFor(() => {
+			expect(requests.length).toBe(1);
+		});
+		expect(requests[0].body).toEqual({
+			path: "notes.txt",
+			ranges: [[6, 6]],
+			context: { head: false },
+		});
+		expect(await enabledButton("Stage 1 line")).toBeDefined();
+	});
+
+	test("reads Stage Lines over Stage File for a selection in an untracked file", async () => {
+		const { container, view, requests } = await renderWithStrips(
+			{
+				comparisonContent: "",
+				changeType: "untracked",
+				changeDiff: "@@ -0,0 +1,3 @@\n+a\n+b\n+c\n",
+			},
+			{ file: "a\nb\nc\n" },
+		);
+		await waitFor(() => {
+			expect(strips(container)).toEqual([["Line 1", "Stage File"]]);
+		});
+		selectLines(view, 2);
+
+		await waitFor(() => {
+			expect(strips(container)).toEqual([["Line 1", "Stage Lines"]]);
+		});
+		fireEvent.click(
+			await enabledButton("Stage the selected lines of the change at line 1"),
+		);
+
+		await waitFor(() => {
+			expect(requests.length).toBe(1);
+		});
+		expect(requests[0].body).toMatchObject({
+			ranges: [[2, 2]],
+			untracked: true,
+		});
+	});
+
+	test("unstages only the selected lines of its change, and gives the selection up for a cursor", async () => {
+		const { view, requests } = await renderWithStrips({
+			staged: true,
+			onStaged: undefined,
+			onUnstaged: () => {},
+		});
+		await enabledButton("Unstage the change at line 5");
+		selectLines(view, 6);
+
+		fireEvent.click(
+			await enabledButton("Unstage the selected lines of the change at line 5"),
+		);
+
+		await waitFor(() => {
+			expect(view.state.selection.main.empty).toBe(true);
+		});
+		expect(requests[0].url).toContain("/api/git/unstage");
+		expect(requests[0].body).toEqual({
+			path: "notes.txt",
+			ranges: [[6, 6]],
+			context: { head: false },
+		});
+	});
+
+	test("ignores the second tap of a double tap on a selection's lines", async () => {
+		let staged = 0;
+		const { view, requests } = await renderWithStrips({
+			onStaged: () => {
+				staged += 1;
+			},
+		});
+		await enabledButton("Stage the change at line 5");
+		selectLines(view, 5);
+
+		fireEvent.click(
+			await enabledButton("Stage the selected lines of the change at line 5"),
+		);
+		await waitFor(() => {
+			expect(staged).toBe(1);
+		});
+		fireEvent.click(await enabledButton("Stage the change at line 5"));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(requests.length).toBe(1);
+	});
+
+	test("ignores the second tap of a double tap when unstaging", async () => {
+		let unstaged = 0;
+		const { container, requests } = await renderWithStrips({
+			staged: true,
+			onStaged: undefined,
+			onUnstaged: () => {
+				unstaged += 1;
+			},
+		});
+		await enabledButton("Unstage the change at line 5");
+		await tap(container, 5);
+
+		fireEvent.click(
+			await enabledButton("Unstage the selected lines of the change at line 5"),
+		);
+		await waitFor(() => {
+			expect(unstaged).toBe(1);
+		});
+		fireEvent.click(await enabledButton("Unstage the change at line 5"));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(requests.length).toBe(1);
+	});
+
+	test("takes taps straight after staging a whole change", async () => {
+		let staged = 0;
+		const { requests } = await renderWithStrips({
+			onStaged: () => {
+				staged += 1;
+			},
+		});
+
+		fireEvent.click(await enabledButton("Stage the change at line 5"));
+		await waitFor(() => {
+			expect(staged).toBe(1);
+		});
+		fireEvent.click(await enabledButton("Stage the change at line 2"));
+
+		await waitFor(() => {
+			expect(requests.length).toBe(2);
+		});
+	});
+
+	test("keeps a selection that holds another change's lines when unstaging", async () => {
+		let unstaged = 0;
+		const { view, requests } = await renderWithStrips({
+			staged: true,
+			onStaged: undefined,
+			onUnstaged: () => {
+				unstaged += 1;
+			},
+		});
+		await enabledButton("Unstage the change at line 5");
+		selectLines(view, 2, 5);
+		const selection = view.state.selection;
+
+		fireEvent.click(
+			await enabledButton("Unstage the selected lines of the change at line 2"),
+		);
+
+		await waitFor(() => {
+			expect(unstaged).toBe(1);
+		});
+		expect(requests[0].body).toEqual({
+			path: "notes.txt",
+			ranges: [[2, 2]],
+			context: { head: false },
+		});
+		expect(view.state.selection.eq(selection)).toBe(true);
+	});
+
+	test("reads Stage for a selection that holds none of its change's lines", async () => {
+		const { container, view } = await renderWithStrips();
+		await enabledButton("Stage the change at line 5");
+
+		selectLines(view, 3, 4);
+
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(strips(container).map(([, button]) => button)).toEqual([
+			"Stage",
+			"Stage",
+			"Stage",
+		]);
+	});
+
+	test("unstages only the picked lines of its change", async () => {
+		const { container, requests } = await renderWithStrips({
+			staged: true,
+			onStaged: undefined,
+			onUnstaged: () => {},
+		});
+		await enabledButton("Unstage the change at line 5");
+		await tap(container, 6);
+
+		await waitFor(() => {
+			expect(strips(container)[1]).toEqual(["Line 5", "Unstage Lines"]);
+		});
+		fireEvent.click(
+			await enabledButton("Unstage the selected lines of the change at line 5"),
+		);
+
+		await waitFor(() => {
+			expect(requests.length).toBe(1);
+		});
+		expect(requests[0].url).toContain("/api/git/unstage");
+		expect(requests[0].body).toEqual({
+			path: "notes.txt",
+			ranges: [[6, 6]],
+			context: { head: false },
+		});
 	});
 
 	test("leaves the selection as it is", async () => {
