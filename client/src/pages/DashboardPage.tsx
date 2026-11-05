@@ -1,12 +1,12 @@
 import { ChevronDown, ChevronRight, FolderGit2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
 	LoadFailure,
 	type LoadFailureReason,
 } from "../components/LoadFailure.tsx";
 import { useApi } from "../hooks/useApi.ts";
 import { useSession } from "../contexts/SessionContext.tsx";
+import { splitRootLabel } from "../repoName.ts";
 import { readStringArray, writeStringArray } from "../storage.ts";
 import "./DashboardPage.css";
 
@@ -22,15 +22,6 @@ interface RepoGroup {
 
 const COLLAPSED_ROOTS_KEY = "rift:collapsed-roots";
 const RECENTS_SHOWN = 5;
-
-// Every name the server returns is qualified by its root label, so the label is
-// everything up to the first slash. An unqualified name should not occur, but
-// grouping it under itself keeps a stray entry visible instead of dropping it.
-function splitRootLabel(name: string): { label: string; repo: string } {
-	const separator = name.indexOf("/");
-	if (separator === -1) return { label: name, repo: name };
-	return { label: name.slice(0, separator), repo: name.slice(separator + 1) };
-}
 
 function groupByRoot(repos: RepoEntry[]): RepoGroup[] {
 	const groups = new Map<string, RepoEntry[]>();
@@ -73,10 +64,14 @@ function RepoCard({
 	);
 }
 
+/**
+ * The repositories to open. A repo already open goes back to its tab as it was
+ * left. Any other opens on Files, which shows a repo's changes above its tree,
+ * and the tree alone for a directory without git.
+ */
 export function DashboardPage() {
 	const { request } = useApi();
 	const { selectRepo, recentRepos } = useSession();
-	const navigate = useNavigate();
 	const [repos, setRepos] = useState<RepoEntry[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [failure, setFailure] = useState<LoadFailureReason | null>(null);
@@ -119,16 +114,6 @@ export function DashboardPage() {
 	}, [repos, recentRepos]);
 
 	const groups = useMemo(() => groupByRoot(repos), [repos]);
-
-	const handleSelectRepo = useCallback(
-		(repoName: string) => {
-			selectRepo(repoName);
-			// Files shows a repo's changes above its tree, and the tree alone for
-			// a directory without git.
-			navigate("/files");
-		},
-		[selectRepo, navigate],
-	);
 
 	const toggleRoot = useCallback(
 		(label: string) => {
@@ -179,7 +164,7 @@ export function DashboardPage() {
 									key={repo.name}
 									repo={repo}
 									title={repo.name}
-									onSelect={handleSelectRepo}
+									onSelect={selectRepo}
 								/>
 							))}
 						</div>
@@ -224,7 +209,7 @@ export function DashboardPage() {
 												key={repo.name}
 												repo={repo}
 												title={splitRootLabel(repo.name).repo}
-												onSelect={handleSelectRepo}
+												onSelect={selectRepo}
 											/>
 										))}
 									</div>

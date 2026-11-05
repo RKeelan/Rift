@@ -4,16 +4,22 @@ import {
 	createContext,
 	useCallback,
 	useContext,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
 
 interface ErrorBannerContextValue {
+	// Reports a failure, as of a write, which always reaches the banner.
 	showError: (message: string) => void;
+	// Reports the failure of a read, which matters only while its result would
+	// be on screen.
+	showReadError: (message: string) => void;
 }
 
 const ErrorBannerContext = createContext<ErrorBannerContextValue>({
 	showError: () => {},
+	showReadError: () => {},
 });
 
 export function useErrorBanner() {
@@ -37,7 +43,7 @@ export function ErrorBannerProvider({ children }: { children: ReactNode }) {
 	}, []);
 
 	return (
-		<ErrorBannerContext value={{ showError }}>
+		<ErrorBannerContext value={{ showError, showReadError: showError }}>
 			{errors.length > 0 && (
 				<div className="error-banner-container">
 					{errors.map((error) => (
@@ -58,4 +64,33 @@ export function ErrorBannerProvider({ children }: { children: ReactNode }) {
 			{children}
 		</ErrorBannerContext>
 	);
+}
+
+/**
+ * The banner as seen from inside a repo's tab. While the tab is out of sight,
+ * a read's failure is no news to someone looking at another repo, since the tab
+ * reads again as it comes back, and a write's failure names its repo, since the
+ * banner floats over the other repo's screen.
+ */
+export function RepoErrorBanner({
+	repoName,
+	onScreen,
+	children,
+}: {
+	repoName: string;
+	onScreen: () => boolean;
+	children: ReactNode;
+}) {
+	const { showError } = useErrorBanner();
+	const value = useMemo<ErrorBannerContextValue>(
+		() => ({
+			showError: (message) =>
+				showError(onScreen() ? message : `${repoName}: ${message}`),
+			showReadError: (message) => {
+				if (onScreen()) showError(message);
+			},
+		}),
+		[showError, repoName, onScreen],
+	);
+	return <ErrorBannerContext value={value}>{children}</ErrorBannerContext>;
 }

@@ -1,6 +1,11 @@
+/* Below the strip of open repos, whose tabs stay in reach, and letting taps
+   through around its banners, to the top of the screen under it. */
 .error-banner-container {
 	position: fixed;
-	top: 0;
+	top: var(--repo-strip-height);
+	pointer-events: none;
+	/* Clips the banner as it slides in, which would otherwise pass over the strip. */
+	overflow: hidden;
 	left: 0;
 	right: 0;
 	z-index: 1000;
@@ -11,6 +16,7 @@
 }
 
 .error-banner {
+	pointer-events: auto;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;

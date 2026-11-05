@@ -347,11 +347,19 @@ export function FileViewer({
 	onNavigate,
 	repo,
 	writesAllowed,
+	freshFile,
+	onReload,
+	onWritten,
 }: {
 	filePath: string;
 	onNavigate: (dir: string) => void;
 	repo: string;
 	writesAllowed: boolean | null;
+	// The file as read when the repo's tab came back, which the editor takes
+	// in place unless it holds edits of its own.
+	freshFile?: { text: string; mtimeMs: number } | null;
+	onReload?: () => void;
+	onWritten?: () => void;
 }) {
 	return (
 		<div className="file-viewer">
@@ -367,6 +375,10 @@ export function FileViewer({
 					onNavigate(slash === -1 ? "." : filePath.slice(0, slash));
 				}}
 				backLabel="Back to file tree"
+				text={freshFile?.text}
+				textMtimeMs={freshFile?.mtimeMs}
+				onReload={onReload}
+				onWritten={onWritten}
 			/>
 		</div>
 	);

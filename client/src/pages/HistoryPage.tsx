@@ -91,8 +91,13 @@ function StatusBadge({ status }: { status: string }) {
 	);
 }
 
-export function HistoryPage() {
-	const { showError } = useErrorBanner();
+export function HistoryPage({
+	tabActive = true,
+}: {
+	// Whether this repo's tab is the one on screen.
+	tabActive?: boolean;
+}) {
+	const { showReadError: showError } = useErrorBanner();
 	const { repoName } = useSession();
 	const [commits, setCommits] = useState<Commit[]>([]);
 	const [loading, setLoading] = useState(true);
@@ -130,8 +135,13 @@ export function HistoryPage() {
 		};
 	}, []);
 
+	// Counts the reads of the log, so a quiet read can tell that another has
+	// come along since.
+	const logReadsRef = useRef(0);
+
 	const fetchLog = useCallback(
 		async (offset: number, append: boolean) => {
+			logReadsRef.current += 1;
 			abortRef.current?.abort();
 			const controller = new AbortController();
 			abortRef.current = controller;
@@ -198,6 +208,44 @@ export function HistoryPage() {
 	useEffect(() => {
 		fetchLog(0, false);
 	}, [fetchLog]);
+
+	// Coming back to the repo's tab reads the first page again behind what it
+	// shows, and takes only commits new at the top, so the list stays scrolled
+	// where it was. A first page that doesn't lead into the list, as after a
+	// rewrite of the history, replaces it. A read that fails changes nothing.
+	const commitsRef = useRef(commits);
+	commitsRef.current = commits;
+	const readLogAgain = useCallback(async () => {
+		const readsAt = logReadsRef.current;
+		try {
+			const params = new URLSearchParams({
+				repo: repoName as string,
+				limit: String(PAGE_SIZE),
+				offset: "0",
+			});
+			const res = await serverFetch(`/api/git/log?${params}`);
+			if (!res.ok) return;
+			const page = ((await res.json()) as LogResponse).commits;
+			if (logReadsRef.current !== readsAt) return;
+			const shown = commitsRef.current;
+			if (shown.length === 0 || page[0]?.hash === shown[0].hash) return;
+			const joinsAt = page.findIndex(({ hash }) => hash === shown[0].hash);
+			if (joinsAt === -1) {
+				setCommits(page);
+				setHasMore(page.length === PAGE_SIZE);
+			} else {
+				setCommits([...page.slice(0, joinsAt), ...shown]);
+			}
+		} catch {
+			// The list stays as it was read.
+		}
+	}, [repoName]);
+	const wasTabActive = useRef(tabActive);
+	useEffect(() => {
+		const returned = !wasTabActive.current && tabActive;
+		wasTabActive.current = tabActive;
+		if (returned) void readLogAgain();
+	}, [tabActive, readLogAgain]);
 
 	const reloadLog = useCallback(() => {
 		fetchLog(0, false);

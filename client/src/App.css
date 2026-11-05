@@ -20,6 +20,7 @@
 	--color-error-bg: #3b1a1a;
 	--color-border: #333;
 	--tab-bar-height: 56px;
+	--repo-strip-height: 48px;
 	/* An open file's bar: 48px targets with 4px either side, under a 1px rule. */
 	--file-bar-height: 57px;
 	--safe-area-bottom: env(safe-area-inset-bottom, 0px);
@@ -43,6 +44,38 @@ body,
 #root {
 	height: 100%;
 	overflow: hidden;
+}
+
+/* The open repos' strip, over whichever repo's tab, or the dashboard, shows. */
+.repo-shell {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	overflow: hidden;
+}
+
+.repo-tabs {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	isolation: isolate;
+}
+
+/* Every built tab stays laid out, so its editors keep their measurements and
+   it shows at once when switched to. */
+.repo-tab {
+	position: absolute;
+	inset: 0;
+}
+
+.repo-tab--inactive {
+	visibility: hidden;
+}
+
+/* The dashboard floats over the tabs, which stay built under it. */
+.repo-tabs-dashboard {
+	position: absolute;
+	inset: 0;
 }
 
 .app {

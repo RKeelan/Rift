@@ -160,16 +160,6 @@ function Dashboard() {
 	);
 }
 
-// Selects another repo without leaving the session's tabs.
-function SwitchRepo() {
-	const { selectRepo } = useSession();
-	return (
-		<button type="button" onClick={() => selectRepo("root/two")}>
-			Switch to root/two
-		</button>
-	);
-}
-
 function renderSession(entry = "/files") {
 	globalThis.localStorage.setItem("rift:selected-repo", "root/one");
 	return render(
@@ -180,7 +170,6 @@ function renderSession(entry = "/files") {
 						<Route path="/" element={<Dashboard />} />
 						<Route path="/*" element={<SessionShell />} />
 					</Routes>
-					<SwitchRepo />
 				</SessionProvider>
 			</ErrorBannerProvider>
 		</MemoryRouter>,
@@ -469,13 +458,13 @@ describe("the Files tab", () => {
 		const server = fakeServer({ "root/one": ONE(), "root/two": TWO() });
 		const { container } = renderSession();
 		await openThenLeave(container);
-		fireEvent.click(tab("Files"));
-		await releaseAll(server);
 
-		// Another repo selected while the tabs stay up starts its list afresh,
-		// and its status, answered first, waits for its own folders.
+		// A repo opened from the dashboard, after leaving another's History tab,
+		// starts its list afresh, and its status, answered first, waits for its
+		// own folders.
+		fireEvent.click(screen.getByTitle("Back to dashboard"));
 		server.holding = true;
-		fireEvent.click(screen.getByRole("button", { name: "Switch to root/two" }));
+		fireEvent.click(screen.getByRole("button", { name: "Open root/two" }));
 		expect(container.querySelector(".changes-message")?.textContent).toBe(
 			"Loading...",
 		);
@@ -490,25 +479,6 @@ describe("the Files tab", () => {
 		await waitFor(() => {
 			expect(rows(container)).toEqual(["two.txt"]);
 			expect(treeNames(container)).toEqual(["TWO.md"]);
-		});
-
-		// So does one opened from the dashboard, after leaving a repo's
-		// History tab.
-		cleanup();
-		server.holding = false;
-		const again = renderSession();
-		await openThenLeave(again.container);
-		fireEvent.click(screen.getByTitle("Back to dashboard"));
-		server.holding = true;
-		fireEvent.click(screen.getByRole("button", { name: "Open root/two" }));
-		expect(again.container.querySelector(".changes-message")?.textContent).toBe(
-			"Loading...",
-		);
-		expect(rows(again.container)).toEqual([]);
-		expect(treeNames(again.container)).toEqual([]);
-		await releaseAll(server);
-		await waitFor(() => {
-			expect(rows(again.container)).toEqual(["two.txt"]);
 		});
 	});
 

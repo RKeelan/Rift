@@ -11,6 +11,7 @@
 //   bun scripts/measure-speed.ts --repo <root>/<scratch repo> [--mode all]
 //       [--runs 20] [--file <path>] [--cpu-slowdown 1] [--browser <path>]
 //       [--server http://127.0.0.1:13000] [--client http://127.0.0.1:13001/rift/]
+//       [--other-repo <root>/<scratch repo>]
 //
 //   bun scripts/measure-speed.ts --mode device --serial <serial>
 //       --client <rift url> --repo <root>/<scratch repo> [--adb <path>]
@@ -40,6 +41,7 @@ const { values: options } = parseArgs({
 		"cpu-slowdown": { type: "string", default: "1" },
 		serial: { type: "string" },
 		adb: { type: "string" },
+		"other-repo": { type: "string" },
 	},
 });
 
@@ -65,6 +67,8 @@ const clientUrl = (options.client ?? "http://127.0.0.1:13001/rift/").replace(
 	"/",
 );
 const repo = options.repo ?? "";
+// A second repo gives the client and device modes a tab to switch to.
+const otherRepo = options["other-repo"];
 
 function fail(message: string): never {
 	console.error(message);
@@ -713,8 +717,8 @@ class CdpInput implements Input {
 // ---------------------------------------------------------------------------
 // Client mode
 
-// Runs in the page before Rift does. It notes when each finger lifts, and
-// watches for the conditions that show an interaction's result, timing each
+// Runs in the page before Rift does. It makes the repo named the active tab,
+// notes when each finger lifts, and watches for the conditions that show an interaction's result, timing each
 // to the end of the frame that first draws it.
 //
 // An input event's timeStamp is when the platform took the input: the touch
@@ -725,6 +729,7 @@ class CdpInput implements Input {
 // they share a clock, and `lag` is how long the input took to reach the page.
 const PAGE_HELPER = (selectedRepo: string) => `
 localStorage.setItem("rift:selected-repo", ${JSON.stringify(selectedRepo)});
+${otherRepo === undefined ? "" : `localStorage.setItem("rift:open-repos", ${JSON.stringify(JSON.stringify([selectedRepo, otherRepo]))});`}
 (() => {
 	const m = { tap: null, lag: null, up: null, armed: null, pending: null };
 	window.__measure = m;
@@ -833,9 +838,10 @@ localStorage.setItem("rift:selected-repo", ${JSON.stringify(selectedRepo)});
 `;
 
 // The editor the page shows; the switch keeps the other one mounted, hidden.
-const ACTIVE = ".changes-editor-view:not(.changes-editor-view--hidden)";
+const TAB = ".repo-tab:not(.repo-tab--inactive)";
+const ACTIVE = `${TAB} .changes-editor-view:not(.changes-editor-view--hidden)`;
 // The Files list on screen; it stays mounted, hidden, while a file is open.
-const LIST = ".changes-page:not(.changes-page--hidden) .changes-list";
+const LIST = `${TAB} .changes-page:not(.changes-page--hidden) .changes-list`;
 // The editor's text once it is on screen: the editor keeps it out of sight
 // until the change context has arrived.
 const SHOWN = `${ACTIVE} .text-file-editor-surface:not(.text-file-editor-surface--waiting)`;
@@ -1140,6 +1146,24 @@ class Client {
 		await this.waitFor(this.listShowsFile(), "the list to show the file");
 	}
 
+	// Switches to the other repo's tab and back, each until the tab it goes to
+	// is on screen. A tab already built shows at once, and reads again behind.
+	async switchTabs(record = true) {
+		for (const name of [otherRepo as string, repo]) {
+			const shown = name.slice(name.indexOf("/") + 1);
+			await this.measure(
+				"switch tabs",
+				{
+					done: `document.querySelector(".repo-strip-tab--active .repo-strip-name")?.textContent === ${js(shown)} && document.querySelector(${js(TAB)})`,
+				},
+				await this.point(
+					`[...document.querySelectorAll(".repo-strip-name")].find((tab) => tab.textContent === ${js(shown)})`,
+				),
+				record,
+			);
+		}
+	}
+
 	async back(record = true) {
 		await this.measure(
 			"back to the list",
@@ -1392,10 +1416,12 @@ async function runInteractions(browser: Browser, client: Client, file: string) {
 	await client.waitFor(client.listShowsFile(), "the list after a reload");
 	await client.checkBundle();
 	await client.open(false);
+	if (otherRepo !== undefined) await client.switchTabs(false);
 	await client.back(false);
 
 	for (let round = 0; round < runs; round++) {
 		await client.open();
+		if (otherRepo !== undefined) await client.switchTabs();
 		await client.pickAndUnpick();
 		await client.stageFromStrip();
 		if (await client.hasSwitch()) {

@@ -1,6 +1,5 @@
 import { FolderOpen, History, Home } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
-import { useSession } from "../contexts/SessionContext.tsx";
 import "./TabBar.css";
 
 interface Tab {
@@ -28,23 +27,17 @@ interface TabBarProps {
 
 export function TabBar({ isGitRepo, onNavigate, repoName }: TabBarProps) {
 	const navigate = useNavigate();
-	const { clearRepo } = useSession();
 
 	const visibleTabs = tabs.filter(
 		(tab) => !tab.requiresGit || isGitRepo !== false,
 	);
-
-	const handleBackToDashboard = () => {
-		clearRepo();
-		navigate("/");
-	};
 
 	return (
 		<nav className="tab-bar" aria-label="Main navigation">
 			<button
 				type="button"
 				className="tab-bar-repo"
-				onClick={handleBackToDashboard}
+				onClick={() => navigate("/")}
 				title="Back to dashboard"
 			>
 				<Home size={16} />

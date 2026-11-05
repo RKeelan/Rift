@@ -216,7 +216,6 @@ describe("DashboardPage", () => {
 				"RKeelan/Rift",
 			);
 		});
-		expect(screen.getByTestId("location").textContent).toBe("/files");
 	});
 
 	test("records the selection as a recent repository", async () => {

@@ -42,17 +42,16 @@ import {
 import { isChunkLoadError, reloadForStaleChunk } from "../staleChunk.ts";
 import { useErrorBanner } from "./ErrorBanner.tsx";
 import { LoadFailure } from "./LoadFailure.tsx";
+import { useBackClaim } from "../backGesture.ts";
+import { readString, writeString } from "../storage.ts";
 import { attachPullToRefresh, type PullToRefresh } from "./pullToRefresh.ts";
 import "./TextFileEditor.css";
 
-const FILE_MTIME_HEADER = "x-file-mtime-ms";
+export const FILE_MTIME_HEADER = "x-file-mtime-ms";
 const LINE_WRAP_STORAGE_KEY = "rift:editor-line-wrap";
 
 function readLineWrapPreference(): boolean {
-	if (typeof window === "undefined") {
-		return true;
-	}
-	return window.localStorage.getItem(LINE_WRAP_STORAGE_KEY) !== "false";
+	return readString(LINE_WRAP_STORAGE_KEY) !== "false";
 }
 
 // Every open editor follows the one preference, as both sides of a file are
@@ -65,7 +64,7 @@ function subscribeToLineWrap(listener: () => void): () => void {
 }
 
 function writeLineWrapPreference(wrap: boolean): void {
-	window.localStorage.setItem(LINE_WRAP_STORAGE_KEY, String(wrap));
+	writeString(LINE_WRAP_STORAGE_KEY, String(wrap));
 	for (const listener of lineWrapListeners) listener();
 }
 
@@ -667,7 +666,7 @@ export function getLineChanges(
 }
 
 /** How long after a strip staged part of a change the strips ignore taps. */
-const STRIP_DOUBLE_TAP_MS = 400;
+export const STRIP_DOUBLE_TAP_MS = 400;
 
 /** The lines of a change picked or selected, and which of the two they were. */
 interface SelectedWithin {
@@ -1121,7 +1120,12 @@ export interface TextFileEditorProps {
 	// shows it without loading the file, and a new text takes the buffer's
 	// place in the same step as the change context handed over with it, so the
 	// editor, its selection and the cursor's line on screen stay as they were.
+	// An editor of the working tree holding edits of its own, or with a write
+	// under way, keeps its buffer and leaves the text.
 	text?: string;
+	// The file's modification time as of `text`, for an editor of the working
+	// tree, whose saves and stages name it.
+	textMtimeMs?: number;
 	// Reads the file's text from the request the page sent as the file
 	// opened, which the editor's first load takes in place of asking for it.
 	// It answers null when that request has nothing for the editor, which
@@ -1142,6 +1146,9 @@ export interface TextFileEditorProps {
 	// when the answer gives them, and with neither when the page has to read
 	// them afresh.
 	onSaved?: (files?: ChangedFile[], context?: SavedContext) => void;
+	// Called once a save has written the file, for a page that gives no onSaved
+	// but reads the file itself, so that it can drop a read the save overtook.
+	onWritten?: () => void;
 	// Called with the repo's changes once a stage or unstage has made them,
 	// and, for one by line, the file's change context as it leaves it, when
 	// the server gives it.
@@ -1165,6 +1172,9 @@ export interface TextFileEditorProps {
 	// Reports whether the buffer holds unsaved edits, so the page can ask before
 	// leaving the file or acting on it from outside the editor.
 	onDirtyChange?: (dirty: boolean) => void;
+	// Reports whether storage has refused to keep a draft of the unsaved edits,
+	// so the page can ask before Back loses them.
+	onDraftNotKeptChange?: (notKept: boolean) => void;
 	// The page's action on the whole file, such as staging it, offered in the
 	// bar's menu.
 	fileAction?: FileAction;
@@ -1198,10 +1208,12 @@ export function TextFileEditor({
 	deleted = false,
 	reloadKey = 0,
 	text,
+	textMtimeMs,
 	openedText,
 	hidden = false,
 	askForHead = false,
 	onSaved,
+	onWritten,
 	onStaged,
 	onFileStaged,
 	onUnstaged,
@@ -1209,6 +1221,7 @@ export function TextFileEditor({
 	onReload,
 	footInset = 0,
 	onDirtyChange,
+	onDraftNotKeptChange,
 	fileAction,
 	wholeFileHeld = false,
 	onBack,
@@ -1413,6 +1426,13 @@ export function TextFileEditor({
 	useLayoutEffect(() => {
 		hiddenRef.current = hidden;
 	}, [hidden]);
+	const textMtimeMsRef = useRef(textMtimeMs);
+	// Whether a write is under way, which text handed to the working tree's
+	// editor could not be told apart from what the write leaves.
+	const writingRef = useRef(false);
+	useLayoutEffect(() => {
+		writingRef.current = saving || staging || unstaging;
+	}, [saving, staging, unstaging]);
 	// Read whenever the editor scrolls the cursor into view. When more of the
 	// foot is covered, a cursor now under it is brought clear, as typing
 	// there would bring it.
@@ -1436,14 +1456,28 @@ export function TextFileEditor({
 			changeDiff: decoratedDiff,
 			changeType,
 		};
-		textRef.current = text;
+		const left =
+			!staged &&
+			(docTextRef.current !== originalContentRef.current ||
+				draftOfferRef.current !== null ||
+				writingRef.current);
+		const given = left ? undefined : text;
+		textRef.current = given;
+		textMtimeMsRef.current = given === undefined ? undefined : textMtimeMs;
 		const handed =
-			text === undefined
+			given === undefined
 				? null
 				: {
-						text: normalizeLineEndings(text),
-						separator: detectLineSeparator(text),
+						text: normalizeLineEndings(given),
+						separator: detectLineSeparator(given),
 					};
+		if (
+			handed !== null &&
+			loadedFileRef.current !== null &&
+			textMtimeMs !== undefined
+		) {
+			setMtimeMs(Number.isFinite(textMtimeMs) ? textMtimeMs : null);
+		}
 		if (
 			handed !== null &&
 			loadedFileRef.current !== null &&
@@ -1451,6 +1485,7 @@ export function TextFileEditor({
 		) {
 			lineSeparatorRef.current = handed.separator;
 			originalContentRef.current = handed.text;
+			if (!staged) baseHashRef.current = hashText(handed.text);
 			if (takeTextRef.current) {
 				takeTextRef.current(handed.text, hiddenRef.current);
 			} else {
@@ -1461,7 +1496,7 @@ export function TextFileEditor({
 			refreshDecorationsRef.current?.();
 		}
 		openAtFirstChangeRef.current?.();
-	}, [comparisonContent, decoratedDiff, changeType, text]);
+	}, [comparisonContent, decoratedDiff, changeType, text, textMtimeMs, staged]);
 
 	// Runs after the hand-over above, so a load that ends with a new context
 	// opens at the changes it draws, not at those drawn before it.
@@ -1722,6 +1757,9 @@ export function TextFileEditor({
 					text = textRef.current ?? fetched;
 				}
 				if (!active) return;
+				// Text the page handed over while the load was out brings its own
+				// modification time.
+				nextMtimeMs = textMtimeMsRef.current ?? nextMtimeMs;
 				const normalized = normalizeLineEndings(text);
 				lineSeparatorRef.current = detectLineSeparator(text);
 				originalContentRef.current = normalized;
@@ -2824,6 +2862,12 @@ export function TextFileEditor({
 		document.addEventListener("pointerdown", closeOutside);
 		return () => document.removeEventListener("pointerdown", closeOutside);
 	}, [menuOpen]);
+	// So does Back, which stays on the file.
+	useBackClaim(() => {
+		if (!menuOpen) return false;
+		setMenuOpen(false);
+		return true;
+	});
 
 	// A press on the bar's actions, its menu, or a file name with no other
 	// side to switch to leaves the on-screen keyboard as it was, so the bar,
@@ -2877,6 +2921,14 @@ export function TextFileEditor({
 	}, [dirty]);
 	// An editor that is gone holds no edits.
 	useEffect(() => () => onDirtyChangeRef.current?.(false), []);
+	const onDraftNotKeptChangeRef = useRef(onDraftNotKeptChange);
+	useEffect(() => {
+		onDraftNotKeptChangeRef.current = onDraftNotKeptChange;
+	}, [onDraftNotKeptChange]);
+	useEffect(() => {
+		onDraftNotKeptChangeRef.current?.(draftNotKept);
+	}, [draftNotKept]);
+	useEffect(() => () => onDraftNotKeptChangeRef.current?.(false), []);
 
 	// Says whether it reloaded, which it does not when the edits are kept.
 	const handleReload = useCallback(() => {
@@ -2968,6 +3020,7 @@ export function TextFileEditor({
 			savedMtimeMs: number | undefined,
 			changes: { files: ChangedFile[]; context: SavedContext } | null,
 		) => {
+			onWritten?.();
 			originalContentRef.current = nextContent;
 			if (changes === null) setContextStale(true);
 			baseHashRef.current = hashText(nextContent);
@@ -3090,6 +3143,7 @@ export function TextFileEditor({
 		keepDraft,
 		mtimeMs,
 		onSaved,
+		onWritten,
 		readOnly,
 		repo,
 		showError,

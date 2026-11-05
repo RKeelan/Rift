@@ -27,7 +27,7 @@ function isApiErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
 }
 
 export function useApi() {
-	const { showError } = useErrorBanner();
+	const { showReadError: showError } = useErrorBanner();
 	const abortControllers = useRef<AbortController[]>([]);
 
 	useEffect(() => {

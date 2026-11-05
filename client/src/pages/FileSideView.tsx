@@ -261,7 +261,7 @@ function answerFor(
 
 // Reading a copy of the file as text, as a request for it does, drops a
 // leading byte order mark, which the copy an answer gives in JSON keeps.
-function asText(content: string): string {
+export function asText(content: string): string {
 	return content.startsWith("\uFEFF") ? content.slice(1) : content;
 }
 
@@ -750,6 +750,16 @@ export function useChangeContext({
 	return { comparisonContent, diff, diffExact, diffLoading: false };
 }
 
+/**
+ * The working tree's text as read when the repo's tab came back, with the
+ * modification time it was read at.
+ */
+export interface FreshFile {
+	path: string;
+	text: string;
+	mtimeMs: number;
+}
+
 export interface FileSideViewProps extends ChangeContextOptions {
 	// Whether this side is the one on screen. The other side of a file with
 	// changes of both kinds stays built behind it, so switching to it is
@@ -757,6 +767,8 @@ export interface FileSideViewProps extends ChangeContextOptions {
 	active: boolean;
 	canWrite: boolean;
 	readOnlyLabel: string;
+	// The working tree's text to take in place, for the working tree's side.
+	freshFile?: FreshFile | null;
 	// Bumped when the staged side has to read the index's text again, as when
 	// the working tree reloads, or a stage or unstage answers without it.
 	contentToken: number;
@@ -794,6 +806,7 @@ export interface FileSideViewProps extends ChangeContextOptions {
 	asking: boolean;
 	onReload: () => void;
 	onDirtyChange: (dirty: boolean) => void;
+	onDraftNotKeptChange?: (notKept: boolean) => void;
 }
 
 /**
@@ -804,6 +817,7 @@ export function FileSideView({
 	active,
 	canWrite,
 	readOnlyLabel,
+	freshFile,
 	contentToken,
 	askForHead,
 	onBack,
@@ -819,6 +833,7 @@ export function FileSideView({
 	asking,
 	onReload,
 	onDirtyChange,
+	onDraftNotKeptChange,
 	...context
 }: FileSideViewProps) {
 	const { repoName, path, staged, status } = context;
@@ -866,6 +881,7 @@ export function FileSideView({
 	);
 	const text =
 		staged && answered !== null ? indexText(answered.context) : undefined;
+	const fresh = freshFile?.path === path ? freshFile : null;
 	const openedText = openedTextReader(
 		context.opened,
 		{ ...context, contentToken },
@@ -943,6 +959,8 @@ export function FileSideView({
 					repo={repoName}
 					readOnly={!canWrite}
 					readOnlyLabel={readOnlyLabel}
+					text={fresh?.text}
+					textMtimeMs={fresh?.mtimeMs}
 					openedText={openedText}
 					askForHead={askForHead}
 					onSaved={onSaved}
@@ -952,6 +970,7 @@ export function FileSideView({
 					footInset={footInset}
 					onReload={onReload}
 					onDirtyChange={onDirtyChange}
+					onDraftNotKeptChange={onDraftNotKeptChange}
 					wholeFileHeld={unanswered}
 					fileAction={
 						status === "untracked" ? undefined : fileAction("Stage file")

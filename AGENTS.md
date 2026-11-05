@@ -43,7 +43,7 @@ Decided departures:
 The requirements are on the UI, as a user experiences it on a phone: every interaction should answer so quickly that the wait goes unnoticed. Rift is used from Chrome on Android phones, as an installed PWA, over Tailscale to the server machine, so each figure holds on a phone, with its network hop and its CPU included. Each is a 90th percentile.
 
 * Every interaction shows its result within 100 ms of the finger lifting, the long-standing limit for a response to feel instantaneous ([Nielsen](https://www.nngroup.com/articles/response-times-3-important-limits/)). Opening a file is done once its changes are marked and the Stage strips above them can act. Staging, unstaging and saving are done once the editor shows the new state and its strips can act again.
-* An interaction that needs nothing from the server—picking a line, typing, moving between changes, the Unstaged/Staged switch, going back to the list—draws its result within 50 ms. Chrome's RAIL model gives input handling 50 ms so that the result reaches the screen within 100 ms even when the input arrives while the page is busy ([RAIL](https://web.dev/articles/rail)).
+* An interaction that needs nothing from the server—picking a line, typing, moving between changes, the Unstaged/Staged switch, switching between repos' tabs, going back to the list—draws its result within 50 ms. Chrome's RAIL model gives input handling 50 ms so that the result reaches the screen within 100 ms even when the input arrives while the page is busy ([RAIL](https://web.dev/articles/rail)).
 
 Times run from the finger lifting, or the key going down, to the end of the main thread's work on the frame that first draws the result. The display shows that frame a refresh or two later.
 
@@ -76,8 +76,8 @@ bun scripts/measure-speed.ts --repo <root>/<scratch repo>
 
 - `--mode server` times each endpoint the client waits on, straight to `127.0.0.1:13000`.
 - `--mode spawn` times starting git from Bun, through the launcher and directly, with `node:child_process` and with `Bun.spawn`.
-- `--mode client` drives headless Chrome at a phone's width through the proxy: opening a changed file from the Files list, picking a line, staging a change from its strip, the switch, unstaging a change from its strip, going back to the list, opening the Files tab from the History tab, typing, and saving.
-- `--mode device` times the same interactions in Chrome on an Android device, as described below.
+- `--mode client` drives headless Chrome at a phone's width through the proxy: opening a changed file from the Files list, picking a line, staging a change from its strip, the switch, unstaging a change from its strip, going back to the list, opening the Files tab from the History tab, typing, and saving. With `--other-repo <root>/<scratch repo>`, it opens that repo in a second tab, and times switching tabs with a file open as well.
+- `--mode device` times the same interactions in Chrome on an Android device, as described below, `--other-repo` included.
 
 Without `--mode` it runs the first three. It stages, unstages and saves one file in the repo named, one with unstaged changes in two or more places and nothing staged (`--file` chooses it), then puts the file and its index entry back as they were, so name a scratch repository. `--runs` sets the count, and `--cpu-slowdown 4` runs Chrome's CPU four times slower.
 

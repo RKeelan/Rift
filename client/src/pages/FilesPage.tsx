@@ -13,6 +13,7 @@ import {
 	useNavigate,
 	useSearchParams,
 } from "react-router-dom";
+import { useBackClaim } from "../backGesture.ts";
 import { useErrorBanner } from "../components/ErrorBanner.tsx";
 import {
 	LoadFailure,
@@ -20,6 +21,7 @@ import {
 } from "../components/LoadFailure.tsx";
 import {
 	CONTEXT_WAIT_MS,
+	FILE_MTIME_HEADER,
 	type FileAction,
 	type FileContext,
 	type SavedContext,
@@ -37,8 +39,10 @@ import {
 import { readString, writeString } from "../storage.ts";
 import {
 	type AnsweredContext,
+	asText,
 	type FileStatus,
 	FileSideView,
+	type FreshFile,
 	indexText,
 	type OpenAnswer,
 	type OpenedFile,
@@ -142,14 +146,19 @@ const WRITES_DISABLED_TITLE = "The server does not allow changes";
 /**
  * The repo's files: its changes in sections, staged, unstaged and untracked,
  * then the unchanged files as a folder tree. A directory without git has no
- * changes to show, so it gets the tree alone. While another tab is shown the
- * page stays built, hidden, with nothing open.
+ * changes to show, so it gets the tree alone. While the session's History tab
+ * is shown the page stays built, hidden, with nothing open. While another
+ * repo's tab is shown it stays built with everything open, and does nothing
+ * until its tab comes back, which reads it all again behind what it shows.
  */
 export function FilesPage({
 	hidden = false,
+	tabActive = true,
 	writesAllowed = true,
 }: {
 	hidden?: boolean;
+	// Whether this repo's tab is the one on screen.
+	tabActive?: boolean;
 	writesAllowed?: boolean | null;
 }) {
 	// Whether the server allows changes is unknown (null) until it answers,
@@ -159,7 +168,7 @@ export function FilesPage({
 	const editorReadOnlyLabel = writesRefused
 		? WRITES_DISABLED_LABEL
 		: WRITES_UNKNOWN_LABEL;
-	const { showError } = useErrorBanner();
+	const { showError, showReadError } = useErrorBanner();
 	const { repoName } = useSession();
 	const [searchParams, setSearchParams] = useSearchParams();
 	const navigate = useNavigate();
@@ -211,6 +220,17 @@ export function FilesPage({
 	// Bumped when the staged side has to read the index's text again: when
 	// the working tree reloads, or when a stage or unstage answers without it.
 	const [stagedContentToken, setStagedContentToken] = useState(0);
+	// The working tree's text as read when the repo's tab came back, which the
+	// editor takes in place, keeping its cursor and scroll, unless it holds
+	// edits of its own. It holds until a save or reload, or the file closes.
+	const [freshFile, setFreshFile] = useState<FreshFile | null>(null);
+	// Counts the saves taken, so a reread can tell whether the file it read
+	// has been written since.
+	const savesTakenRef = useRef(0);
+	// Whether the repo's tab came back and the working tree's text has yet to
+	// be read for it, as when the server didn't answer then. Try again reads it
+	// with the rest, or the text would stay behind the changes read for it.
+	const fileOwedRef = useRef(false);
 	// Bumped on a reload, which can find a new commit, so the staged side
 	// refetches HEAD, which nothing in Rift changes while a file is open.
 	const [headToken, setHeadToken] = useState(0);
@@ -227,6 +247,9 @@ export function FilesPage({
 	// lose and staging the whole file would leave out.
 	const [editorDirty, setEditorDirty] = useState(false);
 	const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+	// Whether storage has refused to keep those edits as a draft, so that
+	// leaving the file would lose them.
+	const [draftNotKept, setDraftNotKept] = useState(false);
 	// The commit message being written, kept per repo so that opening a file or
 	// leaving the tab doesn't lose a message typed on a phone.
 	const commitDraftKey = `rift:commit-draft:${repoName}`;
@@ -348,8 +371,10 @@ export function FilesPage({
 			rereadRef.current?.abort();
 			rereadRef.current = null;
 			setIndexReread(null);
+			setFreshFile(null);
+			fileOwedRef.current = false;
 		},
-		[openKey],
+		[openKey, plainPath],
 	);
 
 	// Abort any in-flight requests on unmount
@@ -394,7 +419,9 @@ export function FilesPage({
 						setFiles([]);
 						setStatusFailure(null);
 					} else {
-						showError(body?.error?.message ?? `Request failed (${res.status})`);
+						showReadError(
+							body?.error?.message ?? `Request failed (${res.status})`,
+						);
 						setStatusFailure("refused");
 					}
 				}
@@ -407,7 +434,7 @@ export function FilesPage({
 				if (err instanceof NoAnswerError) {
 					setStatusFailure(err.reason);
 				} else {
-					showError(err instanceof Error ? err.message : "Network error");
+					showReadError(err instanceof Error ? err.message : "Network error");
 					setStatusFailure("refused");
 				}
 			} finally {
@@ -417,7 +444,7 @@ export function FilesPage({
 			setLoading(false);
 			setRefreshing(false);
 		},
-		[showError, repoName],
+		[showReadError, repoName],
 	);
 
 	// Reads the list again after a failure: the status, and the tree's top
@@ -442,13 +469,14 @@ export function FilesPage({
 		// is open: a refetch would disrupt the buffer being edited, or flip a
 		// read-only view out from under the reader. A directory without git has
 		// no changes to poll for, though Refresh still asks again. Behind
-		// another tab, the list is read again as it comes back instead.
+		// another tab, or with the repo's whole tab out of sight, the list is
+		// read again as it comes back instead.
 		// After a failure, the poll tries again quietly, so the list, or the
 		// failure in its place, stays as it is until a read succeeds, and the
 		// list comes back by itself once the server answers again. A tick
 		// leaves a read still out to finish, since a read of a server that
 		// doesn't answer takes several seconds to give up on.
-		const paused = fileOpen || notGitRepo || hidden;
+		const paused = fileOpen || notGitRepo || hidden || !tabActive;
 		const read: StatusRead = statusFailure === null ? "refresh" : "quiet";
 
 		function handleVisibilityChange() {
@@ -472,7 +500,7 @@ export function FilesPage({
 			document.removeEventListener("visibilitychange", handleVisibilityChange);
 			clearInterval(interval);
 		};
-	}, [retryList, fileOpen, notGitRepo, hidden, statusFailure]);
+	}, [retryList, fileOpen, notGitRepo, hidden, tabActive, statusFailure]);
 
 	const { ensureExpanded, loadedFolderOf, refreshDirectories, refreshLoaded } =
 		tree;
@@ -558,7 +586,7 @@ export function FilesPage({
 	// them.
 	useEditorPreload({
 		changedPaths,
-		idle: !hidden && !fileOpen && !loading && !tree.rootLoading,
+		idle: !hidden && tabActive && !fileOpen && !loading && !tree.rootLoading,
 	});
 
 	// The tree reads each folder once, as it opens, so it misses a file that
@@ -758,6 +786,8 @@ export function FilesPage({
 	// afresh.
 	const handleEditorSaved = useCallback(
 		(changed?: StatusEntry[], context?: SavedContext) => {
+			savesTakenRef.current += 1;
+			setFreshFile(null);
 			if (
 				changed === undefined ||
 				context === undefined ||
@@ -837,81 +867,168 @@ export function FilesPage({
 	// takes nothing, and it stops when the file closes. The repo's changes
 	// taken after the reread read them, as from a save's answer, are newer
 	// than its own, which it then leaves.
-	const rereadIndexChange = useCallback(async () => {
-		if (selectedPath === null) return;
-		const path = selectedPath;
-		const repo = repoName as string;
+	//
+	// The repo's tab coming back reads the same way, since anything may have
+	// changed while it was out of sight, with the working tree's text as well.
+	// That is `returning`, which leaves what the file shows on offer meanwhile
+	// and reports nothing but a server that doesn't answer: the server refuses
+	// a stage or save of a file changed since it was read, so nothing can act
+	// on what has gone out of date, and most returns find nothing changed. A
+	// save taken while it is out is newer too. A return that takes over from a
+	// reread still out, `superseding`, has that reread's hold on the file to
+	// end, so it sees it through whatever happens: a save leaves it the text
+	// alone, and a failure leaves the sides to read for themselves.
+	const rereadFile = useCallback(
+		async (returning: boolean, superseding = false) => {
+			if (selectedPath === null) return;
+			const path = selectedPath;
+			const repo = repoName as string;
+			rereadRef.current?.abort();
+			const controller = new AbortController();
+			rereadRef.current = controller;
+			const { signal } = controller;
+			const startedAt = latestRefreshRef.current;
+			const savesAt = savesTakenRef.current;
+			const saved = () => savesTakenRef.current !== savesAt;
+			const overtaken = () =>
+				latestRefreshRef.current !== startedAt ||
+				(returning && !superseding && saved());
+			if (returning) fileOwedRef.current = true;
+			const readsFile = fileOwedRef.current;
+			if (!returning) setIndexReread({ path, state: "out" });
+			try {
+				const statusRes = await serverFetch(
+					`/api/git/status?repo=${encodeURIComponent(repo)}`,
+					{ signal },
+				);
+				const changed = statusRes.ok
+					? ((await statusRes.json()) as StatusResponse).files
+					: null;
+				// The repo's changes taken from here on, as from a save's answer, are
+				// newer than these.
+				const changesReadAt = changesTakenRef.current;
+				if (signal.aborted || overtaken()) return;
+				const params = new URLSearchParams({
+					repo,
+					path,
+					parts: `${readsFile ? "file," : ""}unstagedDiff,stagedDiff,index,head`,
+				});
+				if (
+					changed?.some(
+						(entry) => entry.path === path && entry.status === "untracked",
+					)
+				) {
+					params.set("untracked", "true");
+				}
+				const openRes = await serverFetch(`/api/git/open?${params}`, {
+					signal,
+				});
+				const answer = openRes.ok
+					? ((await openRes.json()) as OpenAnswer)
+					: null;
+				if (signal.aborted || overtaken()) return;
+				if (!returning) setIndexReread(null);
+				if (
+					changed === null ||
+					!answer?.unstagedDiff ||
+					!answer.stagedDiff ||
+					!answer.index
+				) {
+					fetchStatus("refresh");
+					takeIndexChange(path, undefined);
+					return;
+				}
+				if (changesTakenRef.current === changesReadAt)
+					applyChangedFiles(changed);
+				if (readsFile) fileOwedRef.current = false;
+				if (answer.file && "content" in answer.file && !saved()) {
+					setFreshFile({
+						path,
+						text: asText(answer.file.content),
+						mtimeMs: answer.file.mtimeMs,
+					});
+				}
+				takeIndexChange(path, {
+					unstagedDiff: answer.unstagedDiff,
+					stagedDiff: answer.stagedDiff,
+					index: answer.index,
+					head: answer.head,
+				});
+			} catch (err) {
+				if (signal.aborted || overtaken()) return;
+				if (err instanceof NoAnswerError) {
+					setIndexReread({ path, state: err.reason });
+				} else if (!returning) {
+					setIndexReread(null);
+					showError(err instanceof Error ? err.message : "Network error");
+				} else if (superseding) {
+					takeIndexChange(path, undefined);
+				}
+			} finally {
+				if (rereadRef.current === controller) rereadRef.current = null;
+			}
+		},
+		[
+			applyChangedFiles,
+			fetchStatus,
+			repoName,
+			selectedPath,
+			showError,
+			takeIndexChange,
+		],
+	);
+	const rereadIndexChange = useCallback(() => rereadFile(false), [rereadFile]);
+
+	// Stops a read of a file of a directory without git, and drops what one
+	// found: a reload or a save knows better.
+	const dropFileRead = useCallback(() => {
 		rereadRef.current?.abort();
-		const controller = new AbortController();
-		rereadRef.current = controller;
-		const { signal } = controller;
-		const startedAt = latestRefreshRef.current;
-		const overtaken = () => latestRefreshRef.current !== startedAt;
-		setIndexReread({ path, state: "out" });
-		try {
-			const statusRes = await serverFetch(
-				`/api/git/status?repo=${encodeURIComponent(repo)}`,
+		setFreshFile(null);
+	}, []);
+
+	// Coming back to the repo's tab shows what it had at once, and reads it
+	// again behind it, since another session may have changed the repo
+	// meanwhile. An editor with unsaved edits keeps them, and the status alone
+	// is read for it: a save then refuses a file changed since it was loaded,
+	// as it would have without the switch. A file of a directory without git
+	// has nothing else to read.
+	const readOnReturn = useRef(() => {});
+	readOnReturn.current = () => {
+		setFreshFile(null);
+		if (selected !== null) {
+			if (editorDirty) fetchStatus("quiet");
+			else void rereadFile(true, indexReread?.state === "out");
+		} else if (plainPath !== null) {
+			// It stops when the file closes, or a newer read, a reload or a save
+			// comes along.
+			const path = plainPath;
+			rereadRef.current?.abort();
+			const controller = new AbortController();
+			rereadRef.current = controller;
+			const { signal } = controller;
+			void serverFetch(
+				`/api/files/content?repo=${encodeURIComponent(repoName as string)}&path=${encodeURIComponent(path)}`,
 				{ signal },
-			);
-			const changed = statusRes.ok
-				? ((await statusRes.json()) as StatusResponse).files
-				: null;
-			// The repo's changes taken from here on, as from a save's answer, are
-			// newer than these.
-			const changesReadAt = changesTakenRef.current;
-			if (signal.aborted || overtaken()) return;
-			const params = new URLSearchParams({
-				repo,
-				path,
-				parts: "unstagedDiff,stagedDiff,index,head",
-			});
-			if (
-				changed?.some(
-					(entry) => entry.path === path && entry.status === "untracked",
-				)
-			) {
-				params.set("untracked", "true");
-			}
-			const openRes = await serverFetch(`/api/git/open?${params}`, { signal });
-			const answer = openRes.ok ? ((await openRes.json()) as OpenAnswer) : null;
-			if (signal.aborted || overtaken()) return;
-			setIndexReread(null);
-			if (
-				changed === null ||
-				!answer?.unstagedDiff ||
-				!answer.stagedDiff ||
-				!answer.index
-			) {
-				fetchStatus("refresh");
-				takeIndexChange(path, undefined);
-				return;
-			}
-			if (changesTakenRef.current === changesReadAt) applyChangedFiles(changed);
-			takeIndexChange(path, {
-				unstagedDiff: answer.unstagedDiff,
-				stagedDiff: answer.stagedDiff,
-				index: answer.index,
-				head: answer.head,
-			});
-		} catch (err) {
-			if (signal.aborted || overtaken()) return;
-			if (err instanceof NoAnswerError) {
-				setIndexReread({ path, state: err.reason });
-			} else {
-				setIndexReread(null);
-				showError(err instanceof Error ? err.message : "Network error");
-			}
-		} finally {
-			if (rereadRef.current === controller) rereadRef.current = null;
+			)
+				.then(async (res) => {
+					if (!res.ok) return;
+					const text = await res.text();
+					const mtime = res.headers.get(FILE_MTIME_HEADER);
+					if (signal.aborted || mtime === null) return;
+					setFreshFile({ path, text, mtimeMs: Number(mtime) });
+				})
+				.catch(() => {});
+		} else if (!hidden) {
+			foldersAfterStatus.current = FOLDERS_READ_ON_RETURN;
+			fetchStatus("quiet");
 		}
-	}, [
-		applyChangedFiles,
-		fetchStatus,
-		repoName,
-		selectedPath,
-		showError,
-		takeIndexChange,
-	]);
+	};
+	const wasTabActive = useRef(tabActive);
+	useEffect(() => {
+		const returned = !wasTabActive.current && tabActive;
+		wasTabActive.current = tabActive;
+		if (returned) readOnReturn.current();
+	}, [tabActive]);
 
 	// The context holds only while its file stays open. With the file closed,
 	// changes from outside Rift can reach the index, so a side opened again
@@ -949,6 +1066,8 @@ export function FilesPage({
 		(staged: boolean) => {
 			latestRefreshRef.current += 1;
 			setIndexReread(null);
+			setFreshFile(null);
+			fileOwedRef.current = false;
 			setIndexChange(({ token }) => ({ token: token + 1, answer: null }));
 			setHeadToken((value) => value + 1);
 			if (!staged) setStagedContentToken((value) => value + 1);
@@ -963,9 +1082,22 @@ export function FilesPage({
 		setSearchParams({}, { replace: true });
 	}, [setSearchParams]);
 
-	// Leaving through the back button asks first when there are unsaved edits.
-	// Other ways out, such as a back gesture, cannot be held up, so the editor
-	// keeps the edits as a draft and offers them back when the file reopens.
+	// Leaving through the bar's arrow asks first when there are unsaved edits.
+	// Android's Back gesture answers the question if it is showing, and asks it
+	// when no draft could be kept. With a draft kept, it leaves, and reopening
+	// the file offers the draft back. The other ways out, such as a desktop
+	// browser's Back, cannot be held up, and leave the edits to the draft.
+	useBackClaim(() => {
+		if (confirmingDiscard) {
+			setConfirmingDiscard(false);
+			return true;
+		}
+		if (editorDirty && draftNotKept) {
+			setConfirmingDiscard(true);
+			return true;
+		}
+		return false;
+	});
 	const handleBack = useCallback(() => {
 		if (editorDirty) {
 			setConfirmingDiscard(true);
@@ -1150,8 +1282,9 @@ export function FilesPage({
 							opened={opened}
 							contentToken={stagedContentToken}
 							askForHead={askForHead}
-							showError={showError}
+							showError={showReadError}
 							canWrite={canWrite}
+							freshFile={freshFile}
 							readOnlyLabel={editorReadOnlyLabel}
 							onBack={handleBack}
 							otherSide={{
@@ -1169,6 +1302,7 @@ export function FilesPage({
 							asking={confirmingDiscard}
 							onReload={() => handleEditorReload(staged)}
 							onDirtyChange={setEditorDirty}
+							onDraftNotKeptChange={setDraftNotKept}
 						/>
 					))}
 				</div>
@@ -1182,6 +1316,9 @@ export function FilesPage({
 				onNavigate={handlePlainNavigate}
 				repo={repoName as string}
 				writesAllowed={writesAllowed}
+				freshFile={freshFile?.path === plainPath ? freshFile : null}
+				onReload={dropFileRead}
+				onWritten={dropFileRead}
 			/>
 		);
 	}
@@ -1270,7 +1407,7 @@ export function FilesPage({
 	return (
 		<div className={`files-view${hidden ? " files-view--hidden" : ""}`}>
 			<div
-				className={`changes-page${fileOpen || hidden ? " changes-page--hidden" : ""}`}
+				className={`changes-page${fileOpen || hidden || !tabActive ? " changes-page--hidden" : ""}`}
 			>
 				<header className="changes-header">
 					<h1 className="changes-header-title">Files</h1>

@@ -1,0 +1,81 @@
+.repo-strip {
+	display: flex;
+	flex-shrink: 0;
+	height: var(--repo-strip-height);
+	background: var(--color-surface);
+	/* A rule drawn over the strip's foot, which leaves its targets 48px tall. */
+	box-shadow: inset 0 -1px 0 var(--color-border);
+}
+
+.repo-strip-tabs {
+	position: relative;
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	scrollbar-width: none;
+}
+
+.repo-strip-tabs::-webkit-scrollbar {
+	display: none;
+}
+
+/* Two tabs fit a 360px screen with room left for the name of each. */
+.repo-strip-tab {
+	display: flex;
+	flex: 1 0 140px;
+	min-width: 140px;
+	max-width: 260px;
+	border-right: 1px solid var(--color-border);
+	color: var(--color-text-muted);
+}
+
+.repo-strip-tab--active {
+	color: var(--color-primary);
+	box-shadow: inset 0 -2px 0 var(--color-primary);
+}
+
+.repo-strip-name,
+.repo-strip-close,
+.repo-strip-add {
+	min-height: var(--repo-strip-height);
+	height: var(--repo-strip-height);
+	background: transparent;
+	border: none;
+	color: inherit;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+}
+
+.repo-strip-name {
+	flex: 1;
+	min-width: 48px;
+	padding: 0 0 0 12px;
+	font-family: inherit;
+	font-size: 0.875rem;
+	font-weight: 500;
+	text-align: left;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.repo-strip-close,
+.repo-strip-add {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	justify-content: center;
+	width: 48px;
+	min-width: 48px;
+}
+
+.repo-strip-add {
+	color: var(--color-text-secondary);
+}
+
+.repo-strip-add[aria-disabled="true"] {
+	color: var(--color-border);
+	cursor: default;
+}
