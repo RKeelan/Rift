@@ -2005,7 +2005,7 @@ describe("unstaging", () => {
 		expect(currentView() === view).toBe(true);
 		// Its changes are those the handed diff describes, drawn at once.
 		expect(
-			[...container.querySelectorAll(".cm-changeStrip button")].map((button) =>
+			[...container.querySelectorAll(".cm-changeStripButton")].map((button) =>
 				button.getAttribute("aria-label"),
 			),
 		).toEqual(["Unstage the change at line 4"]);
@@ -3624,6 +3624,51 @@ describe("change strips", () => {
 		});
 	});
 
+	// Each strip's "and Next" button, by what it says and what it does.
+	function moveOnButtons(container: HTMLElement) {
+		return [...container.querySelectorAll(".cm-changeStrip")].map((strip) => {
+			const next = strip.querySelector(".cm-changeStripNextButton");
+			return next && [next.textContent, next.getAttribute("aria-label")];
+		});
+	}
+
+	test("offers Stage and Next beside each change's Stage, acting on the same lines", async () => {
+		const { container, view } = await renderWithStrips();
+		await waitFor(() => {
+			expect(moveOnButtons(container)).toEqual([
+				["Stage and Next", "Stage and Next: the change at line 2"],
+				["Stage and Next", "Stage and Next: the change at line 5"],
+				["Stage and Next", "Stage and Next: the change at line 9"],
+			]);
+		});
+
+		selectLines(view, 6);
+
+		// Its label stays as it is, so nothing in the strip moves.
+		await waitFor(() => {
+			expect(moveOnButtons(container)[1]).toEqual([
+				"Stage and Next",
+				"Stage and Next: the selected lines of the change at line 5",
+			]);
+		});
+	});
+
+	test("offers no Stage and Next above an untracked file, which is one change", async () => {
+		const { container } = await renderWithStrips(
+			{
+				comparisonContent: "",
+				changeType: "untracked",
+				changeDiff: "@@ -0,0 +1,3 @@\n+a\n+b\n+c\n",
+			},
+			{ file: "a\nb\nc\n" },
+		);
+
+		await waitFor(() => {
+			expect(strips(container)).toEqual([["Line 1", "Stage File"]]);
+		});
+		expect(moveOnButtons(container)).toEqual([null]);
+	});
+
 	test("unstages only the selected lines of its change, and gives the selection up for a cursor", async () => {
 		const { view, requests } = await renderWithStrips({
 			staged: true,
@@ -3926,9 +3971,46 @@ describe("change strips", () => {
 		expect(fireEvent.mouseDown(other)).toBe(false);
 		fireEvent.click(other);
 		expect(requests.length).toBe(1);
+		// So are the "and Next" buttons beside them.
+		const moveOn = [...container.querySelectorAll(".cm-changeStripNextButton")];
+		expect(moveOn.map((button) => greyed(button))).toEqual([true, true, true]);
+		fireEvent.click(moveOn[1]);
+		expect(requests.length).toBe(1);
 
 		act(() => release());
 		await enabledButton("Stage the change at line 5");
+		await enabledButton("Stage and Next: the change at line 5");
+	});
+
+	test("ignores the second tap of a double tap on Stage and Next, which can bring the next change's strip under it", async () => {
+		let staged = 0;
+		const { view, requests } = await renderWithStrips({
+			onStaged: () => {
+				staged += 1;
+			},
+		});
+
+		fireEvent.click(
+			await enabledButton("Stage and Next: the change at line 2"),
+		);
+		await waitFor(() => {
+			expect(staged).toBe(1);
+		});
+
+		expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(
+			5,
+		);
+		const next = await enabledButton("Stage and Next: the change at line 5");
+		fireEvent.click(next);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(requests.length).toBe(1);
+
+		// A later tap is a tap of its own.
+		await new Promise((resolve) => setTimeout(resolve, 450));
+		fireEvent.click(next);
+		await waitFor(() => {
+			expect(requests.length).toBe(2);
+		});
 	});
 
 	test("keeps its strips in place, disabled, while git's diff does not describe the buffer", async () => {

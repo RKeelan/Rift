@@ -493,7 +493,7 @@ describe("the change context through a stage's refetch", () => {
 		const drawn = () => ({
 			chunks: [...container.querySelectorAll(".cm-deletedChunk")],
 			strips: [...container.querySelectorAll(".cm-changeStrip")],
-			disabled: [...container.querySelectorAll(".cm-changeStrip button")].map(
+			disabled: [...container.querySelectorAll(".cm-changeStripButton")].map(
 				(button) => button.getAttribute("aria-disabled"),
 			),
 		});
@@ -779,7 +779,7 @@ describe("the change context a stage or unstage answers with", () => {
 			diffs[0].answer(diffResponse(BOTH_UNSTAGED.diff));
 		});
 		const strips = () =>
-			[...container.querySelectorAll(".cm-changeStrip button")].map(
+			[...container.querySelectorAll(".cm-changeStripButton")].map(
 				(button) =>
 					`${button.getAttribute("aria-label")}${button.getAttribute("aria-disabled") === "true" ? " (greyed out)" : ""}`,
 			);

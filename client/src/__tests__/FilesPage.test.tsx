@@ -2832,7 +2832,10 @@ describe("staging and unstaging from the editor", () => {
 	// or unstage, which answers with that state's changes and, when asked,
 	// the file's context in it, as the server does. Returns every request, by
 	// method and URL, and each stage's and unstage's body.
-	function serveRepo(states: RepoState[]) {
+	function serveRepo(
+		states: RepoState[],
+		{ head, working } = { head: HEAD, working: WORKING },
+	) {
 		let at = 0;
 		const requests: string[] = [];
 		const bodies: unknown[] = [];
@@ -2849,7 +2852,7 @@ describe("staging and unstaging from the editor", () => {
 						unstagedDiff: { diff: state.unstagedDiff, truncated: false },
 						stagedDiff: { diff: state.stagedDiff, truncated: false },
 						index: { content: state.index },
-						...(body.context.head ? { head: { content: HEAD } } : {}),
+						...(body.context.head ? { head: { content: head } } : {}),
 					};
 					return Promise.resolve(json({ files: state.files, context }));
 				}
@@ -2868,11 +2871,11 @@ describe("staging and unstaging from the editor", () => {
 				}
 				if (url.includes("/api/git/base-content")) {
 					return Promise.resolve(
-						new Response(url.includes("staged=true") ? HEAD : state.index),
+						new Response(url.includes("staged=true") ? head : state.index),
 					);
 				}
 				return Promise.resolve(
-					new Response(WORKING, { headers: { "x-file-mtime-ms": "1" } }),
+					new Response(working, { headers: { "x-file-mtime-ms": "1" } }),
 				);
 			},
 		) as unknown as typeof fetch;
@@ -2892,7 +2895,7 @@ describe("staging and unstaging from the editor", () => {
 
 	// A side's strips, each by its button's label, greyed out or not.
 	function strips(view: HTMLElement) {
-		return [...view.querySelectorAll(".cm-changeStrip button")].map(
+		return [...view.querySelectorAll(".cm-changeStripButton")].map(
 			(button) =>
 				`${button.getAttribute("aria-label")}${greyed(button) ? " (greyed out)" : ""}`,
 		);
@@ -3235,6 +3238,171 @@ describe("staging and unstaging from the editor", () => {
 					.filter((request) => /\/api\/git\/(diff|base-content)/.test(request))
 					.length,
 			).toBe(5);
+		});
+	});
+
+	describe("from a change's strip, then going to the next change", () => {
+		// The first change adds a line, so unstaging it moves the second, at
+		// line 4, up to line 3 in the index.
+		const FILES = {
+			head: "one\ntwo\nthree\nfour\n",
+			working: "ONE\nextra\ntwo\nTHREE\nfour\n",
+		};
+		const BOTH_CHANGES =
+			"@@ -1,4 +1,5 @@\n-one\n+ONE\n+extra\n two\n-three\n+THREE\n four\n";
+		const PART_STAGED: StatusFile[] = [
+			{ path: "app.ts", status: "modified", staged: true },
+			{ path: "app.ts", status: "modified", staged: false },
+		];
+		const NOTHING: RepoState = {
+			files: [{ path: "app.ts", status: "modified", staged: false }],
+			index: FILES.head,
+			unstagedDiff: BOTH_CHANGES,
+			stagedDiff: "",
+		};
+		const FIRST: RepoState = {
+			files: PART_STAGED,
+			index: "ONE\nextra\ntwo\nthree\nfour\n",
+			unstagedDiff:
+				"@@ -1,5 +1,5 @@\n ONE\n extra\n two\n-three\n+THREE\n four\n",
+			stagedDiff: "@@ -1,4 +1,5 @@\n-one\n+ONE\n+extra\n two\n three\n four\n",
+		};
+		const SECOND: RepoState = {
+			files: PART_STAGED,
+			index: "one\ntwo\nTHREE\nfour\n",
+			unstagedDiff:
+				"@@ -1,4 +1,5 @@\n-one\n+ONE\n+extra\n two\n THREE\n four\n",
+			stagedDiff: "@@ -1,4 +1,4 @@\n one\n two\n-three\n+THREE\n four\n",
+		};
+		const BOTH: RepoState = {
+			files: [{ path: "app.ts", status: "modified", staged: true }],
+			index: FILES.working,
+			unstagedDiff: "",
+			stagedDiff: BOTH_CHANGES,
+		};
+
+		// With `onCommit`, calls it after each commit's layout effects, before
+		// the browser could paint it.
+		async function openSide(
+			name: "Staged" | "Unstaged",
+			onCommit?: () => void,
+		) {
+			const { container } = renderFilesPage(
+				[`/files?path=app.ts&staged=${name === "Staged"}`],
+				{},
+				undefined,
+				() => onCommit?.(),
+			);
+			const view = await waitFor(() => sideView(container, name));
+			const verb = name === "Staged" ? "Unstage" : "Stage";
+			await waitFor(() => {
+				expect(strips(view)).toEqual([
+					`${verb} the change at line 1`,
+					`${verb} the change at line 4`,
+				]);
+			});
+			const editor = await editorOf(view);
+			const cursorLine = () =>
+				editor.state.doc.lineAt(editor.state.selection.main.head).number;
+			return { view, editor, cursorLine };
+		}
+
+		// The button beside a strip's Stage or Unstage, by what it says and
+		// what it does.
+		function moveOnButton(name: string) {
+			const button = screen.getByRole("button", { name });
+			expect(button.className).toBe("cm-changeStripNextButton");
+			return button;
+		}
+
+		test("stages a change, and goes to the next as the change goes", async () => {
+			const requests = serveRepo([NOTHING, FIRST], FILES);
+			// What each commit draws: how many strips, and the cursor's line.
+			const drawn: [number, number][] = [];
+			let record = () => {};
+			const { view, cursorLine } = await openSide("Unstaged", () => record());
+			record = () => {
+				drawn.push([
+					view.querySelectorAll(".cm-changeStrip").length,
+					cursorLine(),
+				]);
+			};
+			// The file opened at its first change.
+			expect(cursorLine()).toBe(1);
+			expect(
+				moveOnButton("Stage and Next: the change at line 1").textContent,
+			).toBe("Stage and Next");
+
+			fireEvent.click(moveOnButton("Stage and Next: the change at line 1"));
+
+			await waitFor(() => {
+				expect(strips(view)).toEqual(["Stage the change at line 4"]);
+			});
+			expect(cursorLine()).toBe(4);
+			// The commit that drew the change gone moved to the next, so no
+			// frame shows one without the other.
+			expect(drawn.find(([count]) => count === 1)).toEqual([1, 4]);
+			// It stages what the strip's Stage would.
+			expect(requests.bodies).toEqual([
+				{ path: "app.ts", ranges: [[1, 2]], context: { head: true } },
+			]);
+		});
+
+		test("goes from the last change to the first, as Next does", async () => {
+			serveRepo([NOTHING, SECOND], FILES);
+			const { view, editor, cursorLine } = await openSide("Unstaged");
+			editor.dispatch({ selection: { anchor: editor.state.doc.line(4).from } });
+
+			fireEvent.click(moveOnButton("Stage and Next: the change at line 4"));
+
+			await waitFor(() => {
+				expect(strips(view)).toEqual(["Stage the change at line 1"]);
+			});
+			expect(cursorLine()).toBe(1);
+		});
+
+		test("unstages a change, and goes to the next where the index moved it", async () => {
+			const requests = serveRepo([BOTH, SECOND], FILES);
+			const { view, editor, cursorLine } = await openSide("Staged");
+			expect(
+				moveOnButton("Unstage and Next: the change at line 1").textContent,
+			).toBe("Unstage and Next");
+
+			fireEvent.click(moveOnButton("Unstage and Next: the change at line 1"));
+
+			await waitFor(() => {
+				expect(editor.state.doc.toString()).toBe(SECOND.index);
+			});
+			expect(strips(view)).toEqual(["Unstage the change at line 3"]);
+			expect(cursorLine()).toBe(3);
+			expect(
+				requests.bodies.map((body) => (body as { ranges: unknown }).ranges),
+			).toEqual([[[1, 2]]]);
+		});
+
+		test("stays where it was when the stage is refused", async () => {
+			serveRepo([NOTHING], FILES);
+			const served = globalThis.fetch;
+			globalThis.fetch = mock(
+				(input: string | URL | Request, init?: RequestInit) =>
+					init?.method === "POST"
+						? Promise.resolve(
+								json({ error: { code: "GIT_ERROR", message: "Refused" } }, 500),
+							)
+						: served(input, init),
+			) as unknown as typeof fetch;
+			const { view, cursorLine } = await openSide("Unstaged");
+
+			fireEvent.click(moveOnButton("Stage and Next: the change at line 1"));
+
+			await waitFor(() => {
+				expect(screen.getByText("Refused")).toBeTruthy();
+				expect(strips(view)).toEqual([
+					"Stage the change at line 1",
+					"Stage the change at line 4",
+				]);
+			});
+			expect(cursorLine()).toBe(1);
 		});
 	});
 
@@ -3978,7 +4146,7 @@ describe("saving from the editor", () => {
 	function strips(container: HTMLElement) {
 		return [
 			...container.querySelectorAll(
-				".changes-editor-view:not(.changes-editor-view--hidden) .cm-changeStrip button",
+				".changes-editor-view:not(.changes-editor-view--hidden) .cm-changeStripButton",
 			),
 		].map(
 			(button) =>

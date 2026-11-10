@@ -376,11 +376,11 @@ button.text-file-editor-name[aria-disabled="true"] {
 	overflow-wrap: anywhere;
 }
 
-/* A strip above each change, naming its first line, with a button that stages
-   or unstages the change, or the lines picked or selected within it. Like the
-   deleted lines, it has no vertical margin, so the gutters stay in line with
-   the text, and its rule is a shadow rather than a border, so the strip is as
-   tall as its 48px button. */
+/* A strip above each change, naming its first line, with buttons that stage
+   or unstage the change, or the lines picked or selected within it, the second
+   then going on to the next change. Like the deleted lines, it has no vertical
+   margin, so the gutters stay in line with the text, and its rule is a shadow
+   rather than a border, so the strip is as tall as its 48px buttons. */
 .text-file-editor-surface .cm-changeStrip {
 	display: flex;
 	align-items: center;
@@ -397,38 +397,51 @@ button.text-file-editor-name[aria-disabled="true"] {
 	user-select: none;
 }
 
-/* Without wrapping, the strip is as wide as the longest line, so the button
-   follows the label rather than sitting at the far end, off screen. */
+/* Without wrapping, the strip is as wide as the longest line, so the buttons
+   follow the label rather than sitting at the far end, off screen. With it, a
+   label short of room is cut off rather than wrapped, which would make the
+   strip taller than its buttons. */
 .text-file-editor-surface--wrap .cm-changeStripLabel {
 	flex: 1;
 	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
-/* The button keeps one width whatever it says, wide enough for "Unstage Lines",
-   and its text stays at the end of the strip it is anchored to, so relabelling
-   it moves nothing. */
-.text-file-editor-surface .cm-changeStripButton {
+.text-file-editor-surface .cm-changeStripButton,
+.text-file-editor-surface .cm-changeStripNextButton {
 	flex: none;
-	width: 9rem;
 	min-height: 48px;
-	padding: 0 1rem;
+	padding: 0 0.75rem;
 	border: 0;
 	background: none;
 	color: var(--color-primary);
 	font: inherit;
 	font-size: 1rem;
 	font-weight: 600;
-	text-align: left;
 	white-space: nowrap;
 	cursor: pointer;
 	-webkit-tap-highlight-color: transparent;
 }
 
-.text-file-editor-surface--wrap .cm-changeStripButton {
+/* Without wrapping, the Stage button keeps one width whatever it says, wide
+   enough for "Unstage Lines", so relabelling it leaves the "and Next" button
+   where it is, and its text sits at its right-hand end, beside that button.
+   With wrapping, the buttons sit at the end of the strip, so the Stage button
+   grows into the label's room instead. The "and Next" button says the same
+   above every change on a side. */
+.text-file-editor-surface .cm-changeStripButton {
+	width: 8.5rem;
 	text-align: right;
 }
 
-.text-file-editor-surface .cm-changeStripButton[aria-disabled="true"] {
+.text-file-editor-surface--wrap .cm-changeStripButton {
+	width: auto;
+}
+
+.text-file-editor-surface .cm-changeStripButton[aria-disabled="true"],
+.text-file-editor-surface .cm-changeStripNextButton[aria-disabled="true"] {
 	opacity: 0.5;
 	cursor: default;
 }

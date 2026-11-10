@@ -665,7 +665,10 @@ export function getLineChanges(
 	return changes;
 }
 
-/** How long after a strip staged part of a change the strips ignore taps. */
+/**
+ * How long the strips ignore taps after a strip staged part of a change, or
+ * staged and went on to the next.
+ */
 export const STRIP_DOUBLE_TAP_MS = 400;
 
 /** The lines of a change picked or selected, and which of the two they were. */
@@ -1505,6 +1508,15 @@ export function TextFileEditor({
 		openAtFirstChangeRef.current?.();
 	}, [changeDiffLoading]);
 
+	// A strip's "and Next" moves the view once its stage or unstage has
+	// ended, in the render that hands over the answer's context, after the
+	// hand-over above has drawn it, so the change acted on goes and the view
+	// moves in the same frame. Run as a passive effect, it could come a frame
+	// after the change had gone.
+	useLayoutEffect(() => {
+		if (!staging && !unstaging) moveOnRef.current?.go();
+	}, [staging, unstaging]);
+
 	// The refetched context has been handed over once git's diff is not
 	// loading, whatever came of it: a diff, an inexact one that draws nothing,
 	// or none. The context the page goes on handing over while the refetch
@@ -1634,12 +1646,25 @@ export function TextFileEditor({
 	// change alone. The strips are drawn by the editor, and reach the page's
 	// state through these refs.
 	// Staging part of a change leaves its strip where it was, relabelled to act
-	// on the rest of the change, so the second tap of a double tap would stage
-	// lines nobody chose. Strips ignore taps until this time.
+	// on the rest of the change, and "and Next" can bring the next change's
+	// strip to where the tapped one was, so the second tap of a double tap
+	// would stage lines nobody chose. Strips ignore taps until this time.
 	const stripTapsIgnoredUntilRef = useRef(0);
-	const runRegionActionRef = useRef<((region: ChangeRegion) => void) | null>(
-		null,
-	);
+	// Stages or unstages from a change's strip, then, with `moveOn`, goes to
+	// the next change.
+	const runRegionActionRef = useRef<
+		((region: ChangeRegion, moveOn: boolean) => void) | null
+	>(null);
+	// A strip's "and Next" goes on to the change after its own, or else the
+	// first, as Next would. `mark` notes that change as the stage or unstage
+	// is sent, `arm` once it has succeeded, and `go` moves the view to it,
+	// if armed, once the answer is drawn, so the change acted on and the view
+	// leave it in the same frame.
+	const moveOnRef = useRef<{
+		mark: (region: ChangeRegion) => void;
+		arm: () => void;
+		go: () => void;
+	} | null>(null);
 	const stripsEnabledRef = useRef(false);
 	const applyStripsEnabledRef = useRef<((enabled: boolean) => void) | null>(
 		null,
@@ -1898,6 +1923,28 @@ export function TextFileEditor({
 				},
 			});
 
+			// The start of the change a strip's "and Next" goes on to, and whether
+			// the stage or unstage has succeeded. It is mapped through edits made
+			// while the request is out, and through the text handed over with the
+			// answer, as the index's after an unstage, which moves the lines below
+			// the change unstaged.
+			interface MoveOn {
+				pos: number;
+				armed: boolean;
+			}
+			const setMoveOn = StateEffect.define<MoveOn | null>();
+			const moveOnField = StateField.define<MoveOn | null>({
+				create: () => null,
+				update(value, transaction) {
+					for (const effect of transaction.effects) {
+						if (effect.is(setMoveOn)) return effect.value;
+					}
+					return value === null
+						? null
+						: { ...value, pos: transaction.changes.mapPos(value.pos) };
+				},
+			});
+
 			class ChangeStripWidget extends WidgetType {
 				constructor(
 					readonly region: ChangeRegion,
@@ -1932,32 +1979,47 @@ export function TextFileEditor({
 					});
 					const label = document.createElement("span");
 					label.className = "cm-changeStripLabel";
-					const button = document.createElement("button");
-					button.type = "button";
-					button.className = "cm-changeStripButton";
-					// The strip is redrawn in place as its change moves or its button
-					// is enabled, so the button reads its change from the strip. It
-					// is marked disabled rather than made so, because a disabled
-					// control drops the press before the strip can swallow it.
-					button.addEventListener("click", () => {
-						if (button.getAttribute("aria-disabled") === "true") return;
-						if (performance.now() < stripTapsIgnoredUntilRef.current) return;
-						// Only a strip placed by git's diff names lines staging acts on.
-						if (!view.state.field(changeField).changes.matchesGitDiff) return;
-						runRegionActionRef.current?.({
-							start: Number(strip.dataset.start),
-							end: Number(strip.dataset.end),
+					// The strip is redrawn in place as its change moves or its
+					// buttons are enabled, so each button reads its change from the
+					// strip. They are marked disabled rather than made so, because a
+					// disabled control drops the press before the strip can swallow
+					// it.
+					const addButton = (className: string, moveOn: boolean) => {
+						const button = document.createElement("button");
+						button.type = "button";
+						button.className = className;
+						button.addEventListener("click", () => {
+							if (button.getAttribute("aria-disabled") === "true") return;
+							if (performance.now() < stripTapsIgnoredUntilRef.current) return;
+							// Only a strip placed by git's diff names lines staging acts on.
+							if (!view.state.field(changeField).changes.matchesGitDiff) {
+								return;
+							}
+							runRegionActionRef.current?.(
+								{
+									start: Number(strip.dataset.start),
+									end: Number(strip.dataset.end),
+								},
+								moveOn,
+							);
 						});
-					});
-					strip.append(label, button);
+						strip.append(button);
+					};
+					strip.append(label);
+					addButton("cm-changeStripButton", false);
+					// An untracked file is one change, so there is none to move on to.
+					if (!this.stagesFile) addButton("cm-changeStripNextButton", true);
 					this.updateDOM(strip);
 					return strip;
 				}
 
 				override updateDOM(strip: HTMLElement) {
 					const label = strip.querySelector(".cm-changeStripLabel");
-					const button = strip.querySelector("button");
-					if (!label || !button) return false;
+					const button = strip.querySelector(".cm-changeStripButton");
+					const next = strip.querySelector(".cm-changeStripNextButton");
+					if (!label || !button || (next === null) !== this.stagesFile) {
+						return false;
+					}
 					const { start, end } = this.region;
 					strip.dataset.start = String(start);
 					strip.dataset.end = String(end);
@@ -1968,15 +2030,23 @@ export function TextFileEditor({
 						: this.stagesFile
 							? "Stage File"
 							: verb;
+					const lines = this.stagesLines
+						? `the selected lines of the change at line ${start}`
+						: `the change at line ${start}`;
 					button.setAttribute(
 						"aria-label",
-						this.stagesLines
-							? `${verb} the selected lines of the change at line ${start}`
-							: this.stagesFile
-								? "Stage File"
-								: `${verb} the change at line ${start}`,
+						this.stagesFile && !this.stagesLines
+							? "Stage File"
+							: `${verb} ${lines}`,
 					);
 					button.setAttribute("aria-disabled", String(!this.enabled));
+					// Each name starts with what the button says, which is what a
+					// spoken command such as "tap Stage and Next" is matched with.
+					if (next) {
+						next.textContent = `${verb} and Next`;
+						next.setAttribute("aria-label", `${verb} and Next: ${lines}`);
+						next.setAttribute("aria-disabled", String(!this.enabled));
+					}
 					return true;
 				}
 			}
@@ -2468,6 +2538,7 @@ export function TextFileEditor({
 				changeField,
 				pickedLines,
 				heldSelection,
+				moveOnField,
 				stripsEnabled,
 				EditorView.decorations.compute([changeField, pickedLines], (state) =>
 					buildChangeDecorations(
@@ -2702,6 +2773,35 @@ export function TextFileEditor({
 					effects: EditorView.scrollIntoView(pos, { y: "center" }),
 				});
 			};
+			moveOnRef.current = {
+				mark: ({ start, end }) => {
+					const regions = changeRegionsRef.current;
+					const next =
+						regions.find((line) => line > end) ??
+						regions.find((line) => line < start);
+					view.dispatch({
+						effects: setMoveOn.of(
+							next === undefined
+								? null
+								: { pos: view.state.doc.line(next).from, armed: false },
+						),
+					});
+				},
+				arm: () => {
+					const moveOn = view.state.field(moveOnField);
+					if (moveOn === null) return;
+					view.dispatch({ effects: setMoveOn.of({ ...moveOn, armed: true }) });
+				},
+				go: () => {
+					const moveOn = view.state.field(moveOnField);
+					if (moveOn === null) return;
+					view.dispatch({ effects: setMoveOn.of(null) });
+					if (!moveOn.armed) return;
+					const line = view.state.doc.lineAt(moveOn.pos).number;
+					lastNavLineRef.current = line;
+					scrollToLineRef.current?.(line);
+				},
+			};
 			// Text put in place of the buffer's, a restored draft or the index
 			// after an unstage, is where the history starts, as a loaded file is,
 			// so Undo cannot go back past it. Nothing comes before it: a draft is
@@ -2821,6 +2921,7 @@ export function TextFileEditor({
 			applyStripsEnabledRef.current = null;
 			applyDraftLockRef.current = null;
 			scrollToLineRef.current = null;
+			moveOnRef.current = null;
 			revealCursorRef.current = null;
 			replaceDocRef.current = null;
 			takeTextRef.current = null;
@@ -3151,10 +3252,11 @@ export function TextFileEditor({
 	]);
 
 	// Stages the lines picked or selected within the given change, or else all
-	// of it. With no change given, stages the picked or selected lines, and given
-	// "file", an untracked file whole.
+	// of it, then, with `moveOn`, goes to the next change. With no change given,
+	// stages the picked or selected lines, and given "file", an untracked file
+	// whole.
 	const handleStage = useCallback(
-		async (target?: ChangeRegion | "file") => {
+		async (target?: ChangeRegion | "file", moveOn = false) => {
 			const wholeFile = target === "file";
 			const region = wholeFile ? undefined : target;
 			if (
@@ -3173,6 +3275,7 @@ export function TextFileEditor({
 			let holdsSelection = false;
 			let actsOnPart = false;
 			let handedToPage = false;
+			if (region && moveOn) moveOnRef.current?.mark(region);
 
 			try {
 				const body: {
@@ -3272,6 +3375,11 @@ export function TextFileEditor({
 						onFileStaged(files);
 					});
 				} else {
+					if (region && moveOn) {
+						stripTapsIgnoredUntilRef.current =
+							performance.now() + STRIP_DOUBLE_TAP_MS;
+						moveOnRef.current?.arm();
+					}
 					onStaged?.(files, context);
 				}
 			} catch (err) {
@@ -3312,15 +3420,17 @@ export function TextFileEditor({
 	);
 
 	// Unstages the lines picked or selected within the given change, or else all
-	// of it. With no change given, unstages the picked or selected lines.
+	// of it, then, with `moveOn`, goes to the next change. With no change given,
+	// unstages the picked or selected lines.
 	const handleUnstage = useCallback(
-		async (region?: ChangeRegion) => {
+		async (region?: ChangeRegion, moveOn = false) => {
 			// A file that unstages whole has no changes to unstage on their own.
 			if (!staged || !viewRef.current || !byLine) return;
 
 			setUnstaging(true);
 			setError(null);
 			let holdsSelection = false;
+			if (region && moveOn) moveOnRef.current?.mark(region);
 
 			try {
 				// A change's strip unstages the lines picked or selected within the
@@ -3384,6 +3494,11 @@ export function TextFileEditor({
 				if (holdsSelection) selectionHoldRef.current?.release(true);
 				// The index just changed, and the page hands the view its new text
 				// with the context the answer gives.
+				if (region && moveOn) {
+					stripTapsIgnoredUntilRef.current =
+						performance.now() + STRIP_DOUBLE_TAP_MS;
+					moveOnRef.current?.arm();
+				}
 				onUnstaged?.(files, context);
 			} catch (err) {
 				if (holdsSelection) selectionHoldRef.current?.release(false);
@@ -3434,8 +3549,10 @@ export function TextFileEditor({
 		void (staged ? handleUnstage() : handleStage());
 	};
 	useEffect(() => {
-		runRegionActionRef.current = (region) => {
-			void (staged ? handleUnstage(region) : handleStage(region));
+		runRegionActionRef.current = (region, moveOn) => {
+			void (staged
+				? handleUnstage(region, moveOn)
+				: handleStage(region, moveOn));
 		};
 	}, [handleStage, handleUnstage, staged]);
 	// A change's strip acts when the action bar's line action would.
