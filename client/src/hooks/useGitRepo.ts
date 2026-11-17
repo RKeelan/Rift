@@ -33,15 +33,17 @@ export function useGitRepo(repo: string | null) {
 		}
 		// The server rejects a repo it cannot resolve, which is distinct from
 		// being unreachable: one means the selection is stale, the other means
-		// the network is down.
+		// the network is down. It is the refusal's code that says so, since
+		// the server also answers 403 when it refuses the caller, and a proxy
+		// can answer 404 for the whole app.
 		let unresolvable = false;
 		const data = await request<HealthResponse>(
 			`/api/health?repo=${encodeURIComponent(repo)}`,
 			{
 				silent: true,
 				signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
-				onError: ({ status }) => {
-					unresolvable = status === 404 || status === 403;
+				onError: ({ code }) => {
+					unresolvable = code === "NOT_FOUND" || code === "REPO_FORBIDDEN";
 				},
 			},
 		);

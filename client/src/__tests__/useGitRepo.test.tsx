@@ -122,6 +122,24 @@ describe("useGitRepo", () => {
 		await waitFor(() => expect(result.current.repoMissing).toBe(true));
 	});
 
+	test("keeps a repo when the server refuses the caller, not the repo", async () => {
+		// The identity gate's refusal, and a proxy's 404 for the whole app,
+		// say nothing about whether the repo exists.
+		for (const [status, body] of [
+			[403, { error: { code: "ACCESS_DENIED", message: "Not allowed" } }],
+			[404, "Not found"],
+		] as const) {
+			mockResponse(status, body);
+			const { result, unmount } = renderHook(() => useGitRepo("RKeelan/Rift"), {
+				wrapper,
+			});
+
+			await waitFor(() => expect(result.current.loading).toBe(false));
+			expect(result.current.repoMissing).toBe(false);
+			unmount();
+		}
+	});
+
 	test("stays optimistic when the server is unreachable", async () => {
 		globalThis.fetch = mock(async () =>
 			Promise.reject(new Error("Network error")),
