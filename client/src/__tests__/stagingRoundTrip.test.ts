@@ -21,11 +21,7 @@ function changedLines(diff: string | null): string[] {
 	const firstHunk = lines.findIndex((line) => line.startsWith("@@"));
 	return lines
 		.slice(firstHunk)
-		.filter(
-			(line) =>
-				(line.startsWith("+") || line.startsWith("-")) &&
-				!line.startsWith("@@"),
-		)
+		.filter((line) => line.startsWith("+") || line.startsWith("-"))
 		.sort();
 }
 

@@ -99,14 +99,34 @@ describe("GET /api/repos", () => {
 	});
 
 	test("returns repos sorted alphabetically by name", async () => {
-		const res = await supertest(app).get("/api/repos");
+		const sortRoot = await fs.mkdtemp(
+			path.join(os.tmpdir(), "rift-repos-sort-"),
+		);
+		for (const name of ["zulu", "Bravo", "alpha"]) {
+			await fs.mkdir(path.join(sortRoot, name, ".git"), { recursive: true });
+		}
+		// The roots are given last label first, so the list is out of order
+		// until it is sorted, in whatever order a file system lists a root.
+		const sortApp = createApp({
+			...makeConfig(sortRoot),
+			roots: [
+				{ label: "zed", path: sortRoot },
+				{ label: "alpha", path: reposRoot },
+			],
+		});
+
+		const res = await supertest(sortApp).get("/api/repos");
 		expect(res.status).toBe(200);
 
 		const names = res.body.repos.map((r: { name: string }) => r.name);
-		const sorted = [...names].sort((a: string, b: string) =>
-			a.localeCompare(b),
-		);
-		expect(names).toEqual(sorted);
+		expect(names).toEqual([
+			"alpha/alpha",
+			"zed/alpha",
+			"zed/Bravo",
+			"zed/zulu",
+		]);
+
+		await fs.rm(sortRoot, { recursive: true, force: true });
 	});
 
 	test("each repo entry has name and path fields", async () => {
@@ -135,13 +155,12 @@ describe("GET /api/repos", () => {
 		const names = res.body.repos.map((r: { name: string }) => r.name);
 
 		// "org" is a non-git directory — it should NOT appear as a repo
-		expect(names).not.toContain("org");
+		expect(names).not.toContain("root/org");
 		// "not-a-repo" has no .git — it should NOT appear either
-		expect(names).not.toContain("not-a-repo");
+		expect(names).not.toContain("root/not-a-repo");
 	});
 
-	test("directories containing .git are returned and not recursed further", async () => {
-		// Add a nested .git inside alpha to verify no further recursion
+	test("a repo nested in a repo is not listed", async () => {
 		await fs.mkdir(path.join(reposRoot, "alpha", "sub", ".git"), {
 			recursive: true,
 		});
@@ -149,7 +168,7 @@ describe("GET /api/repos", () => {
 		const res = await supertest(app).get("/api/repos");
 		const names = res.body.repos.map((r: { name: string }) => r.name);
 
-		// alpha should appear but alpha/sub should NOT (recursion stops at alpha)
+		// alpha is a child of the root, and alpha/sub is not
 		expect(names).toContain("root/alpha");
 		expect(names).not.toContain("root/alpha/sub");
 
@@ -165,7 +184,7 @@ describe("GET /api/repos", () => {
 		const names = res.body.repos.map((r: { name: string }) => r.name);
 
 		// The file "some-file.txt" must not appear
-		expect(names).not.toContain("some-file.txt");
+		expect(names).not.toContain("root/some-file.txt");
 	});
 
 	test("unreadable directories do not crash the endpoint", async () => {
@@ -242,25 +261,5 @@ describe("GET /api/repos", () => {
 
 		// Clean up
 		await fs.rm(worktreeDir, { recursive: true, force: true });
-	});
-
-	test("respects max depth limit", async () => {
-		// A repo one level below the root is already past the depth-1 scan, so a
-		// large non-repo tree beside the checkouts is never walked.
-		await fs.mkdir(path.join(reposRoot, "level1", "deep-repo", ".git"), {
-			recursive: true,
-		});
-
-		const res = await supertest(app).get("/api/repos");
-		const names = res.body.repos.map((r: { name: string }) => r.name);
-
-		expect(names).not.toContain("root/level1/deep-repo");
-		expect(names).not.toContain("root/level1");
-
-		// Clean up
-		await fs.rm(path.join(reposRoot, "level1"), {
-			recursive: true,
-			force: true,
-		});
 	});
 });

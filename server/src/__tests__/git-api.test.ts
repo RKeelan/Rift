@@ -179,15 +179,11 @@ describe("GET /api/git/status", () => {
 		expect(unstagedEntry).toBeDefined();
 		expect(unstagedEntry.status).toBe("modified");
 
-		// Clean up
-		execSync("git checkout -- init.txt", { cwd: repoDir });
-		execSync("git reset HEAD init.txt", { cwd: repoDir });
+		// Clean up: the index and the working tree, both from HEAD
+		execSync("git checkout HEAD -- init.txt", { cwd: repoDir });
 	});
 
 	test("reports a staged rename under its new name", async () => {
-		execFileSync("git", ["checkout", "HEAD", "--", "init.txt"], {
-			cwd: repoDir,
-		});
 		execFileSync("git", ["mv", "init.txt", "renamed café.txt"], {
 			cwd: repoDir,
 		});
@@ -289,7 +285,9 @@ describe("GET /api/git/status (repo traversal)", () => {
 		);
 		const app = createApp(makeConfig(reposRoot));
 
-		const res = await supertest(app).get("/api/git/status?repo=no-such-repo");
+		const res = await supertest(app).get(
+			"/api/git/status?repo=root/no-such-repo",
+		);
 
 		expect(res.status).toBe(404);
 		expect(res.body.error.code).toBe("NOT_FOUND");
@@ -441,7 +439,7 @@ describe("GET /api/git/diff", () => {
 		expect(res.body.error.code).toBe("PATH_FORBIDDEN");
 	});
 
-	test("returns 403 for encoded path traversal", async () => {
+	test("returns 403 for path traversal through a subdirectory", async () => {
 		const res = await supertest(app).get(
 			`/api/git/diff?repo=${repoRef}&path=subdir/../../secret`,
 		);
@@ -2039,7 +2037,7 @@ describe("POST /api/git/stage and /api/git/unstage (the file's new context)", ()
 	});
 });
 
-describe("POST /api/git/stage (repo with no commits)", () => {
+describe("POST /api/git/unstage (repo with no commits)", () => {
 	let reposRoot: string;
 	let repoDir: string;
 	let app: ReturnType<typeof createApp>;

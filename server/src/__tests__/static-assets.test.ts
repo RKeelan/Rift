@@ -24,11 +24,14 @@ describe("static assets and SPA fallback", () => {
 		expect(response.status).toBe(404);
 	});
 
-	test("serves index.html for a client route", async () => {
-		const response = await supertest(app).get("/files/some/route");
-		expect(response.status).toBe(200);
-		expect(response.headers["content-type"]).toMatch(/text\/html/);
-	});
+	test.skipIf(!existsSync(path.join(clientDist, "index.html")))(
+		"serves index.html for a client route",
+		async () => {
+			const response = await supertest(app).get("/files/some/route");
+			expect(response.status).toBe(200);
+			expect(response.headers["content-type"]).toMatch(/text\/html/);
+		},
+	);
 
 	// Chrome runs a module script, a service worker or a script a worker
 	// imports only when it is served with a JavaScript type, and applies a

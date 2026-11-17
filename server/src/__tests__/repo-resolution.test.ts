@@ -272,24 +272,24 @@ describe("repo resolution across endpoints", () => {
 	}> {
 		return [
 			{
-				endpoint: "/api/files/content?repo=no-such-repo&path=foo",
+				endpoint: "/api/files/content?repo=root/no-such-repo&path=foo",
 				label: "files content",
 			},
-			{ endpoint: "/api/git/log?repo=no-such-repo", label: "git log" },
+			{ endpoint: "/api/git/log?repo=root/no-such-repo", label: "git log" },
 			{
-				endpoint: `/api/git/commit/${commitHash}?repo=no-such-repo`,
+				endpoint: `/api/git/commit/${commitHash}?repo=root/no-such-repo`,
 				label: "git commit",
 			},
 			{
-				endpoint: `/api/git/commit/${commitHash}/diff?repo=no-such-repo&path=file.txt`,
+				endpoint: `/api/git/commit/${commitHash}/diff?repo=root/no-such-repo&path=file.txt`,
 				label: "git commit diff",
 			},
 			{
-				endpoint: "/api/git/diff?repo=no-such-repo&path=file.txt",
+				endpoint: "/api/git/diff?repo=root/no-such-repo&path=file.txt",
 				label: "git diff",
 			},
 			{
-				endpoint: "/api/health?repo=no-such-repo",
+				endpoint: "/api/health?repo=root/no-such-repo",
 				label: "health",
 			},
 		];
@@ -325,6 +325,7 @@ describe("repo resolution across endpoints", () => {
 		expect(res.status).toBe(200);
 		expect(res.body.status).toBe("ok");
 		expect(res.body.gitRepo).toBe(true);
+		expect(res.body.writesAllowed).toBe(false);
 	});
 
 	test("health returns gitRepo: false for a .git that git refuses", async () => {

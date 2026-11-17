@@ -42,6 +42,9 @@ afterEach(() => {
 	delete idle.requestIdleCallback;
 	delete idle.cancelIdleCallback;
 	visibility = "visible";
+	// The override is the document's own property, which every later test
+	// file would otherwise share.
+	delete (document as { visibilityState?: unknown }).visibilityState;
 });
 
 function json(body: unknown) {

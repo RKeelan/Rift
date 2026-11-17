@@ -108,7 +108,7 @@ describe("DiffViewer", () => {
 				!el.classList.contains("diff-hunk"),
 		);
 		// Context lines: --- a/..., +++ b/..., " import express", " const app"
-		expect(contextLines.length).toBeGreaterThan(0);
+		expect(contextLines.length).toBe(4);
 	});
 
 	test("renders plain text content for non-diff strings", () => {

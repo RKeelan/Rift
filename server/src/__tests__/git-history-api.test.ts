@@ -392,7 +392,7 @@ describe("GET /api/git/commit/:hash/diff", () => {
 		expect(res.body.error.code).toBe("PATH_FORBIDDEN");
 	});
 
-	test("returns 403 for encoded path traversal", async () => {
+	test("returns 403 for path traversal through a subdirectory", async () => {
 		const res = await supertest(app).get(
 			`/api/git/commit/${secondHash}/diff?repo=${repoRef}&path=sub/../../secret`,
 		);

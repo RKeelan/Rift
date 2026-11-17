@@ -145,7 +145,7 @@ describe("GET /api/files (directory listing)", () => {
 		expect(res.body.error.code).toBe("PATH_FORBIDDEN");
 	});
 
-	test("returns 403 for encoded path traversal", async () => {
+	test("returns 403 for path traversal through a subdirectory", async () => {
 		const res = await supertest(app).get(
 			`/api/files?repo=${repoRef}&path=gamma/../../`,
 		);
@@ -162,7 +162,7 @@ describe("GET /api/files (directory listing)", () => {
 	});
 
 	test("returns 404 for nonexistent repo", async () => {
-		const res = await supertest(app).get("/api/files?repo=no-such-repo");
+		const res = await supertest(app).get("/api/files?repo=root/no-such-repo");
 
 		expect(res.status).toBe(404);
 		expect(res.body.error.code).toBe("NOT_FOUND");
@@ -804,6 +804,9 @@ describe("PUT /api/files/content (the file's new context)", () => {
 		await save("tracked.txt", "one\ntwo\nthree\n");
 	});
 
+	// The save answers after a second, and the rest of the test waits for the
+	// git commands it left running, each of which runs the slow filter, to
+	// let go of the file. Under load that passes the default limit.
 	test("answers with the mtime alone when git cannot read the status in time", async () => {
 		const { execSync } = await import("node:child_process");
 		const slowPath = path.join(gitDir, "slow.txt");
@@ -843,7 +846,7 @@ describe("PUT /api/files/content (the file's new context)", () => {
 			}
 		}
 		execSync('git commit -m "remove slow.txt"', { cwd: gitDir });
-	});
+	}, 20_000);
 
 	test("cuts a diff to 1 MB, as /api/git/diff does", async () => {
 		// Every line of a file of about 600 KB replaced, which deletes and adds

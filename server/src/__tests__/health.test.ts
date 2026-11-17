@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import os from "node:os";
 import supertest from "supertest";
 import { type AppConfig, createApp } from "../app.js";
 
@@ -34,29 +33,12 @@ describe("GET /api/health", () => {
 		expect(response.headers["content-type"]).toMatch(/application\/json/);
 	});
 
-	test("reports gitRepo true when repo is a git repository", async () => {
-		// The project root (three levels up from server/src/__tests__/) should be a git repo
-		const thisFile = fileURLToPath(import.meta.url);
-		const projectRoot = path.resolve(thisFile, "../../../..");
-		const repoName = path.basename(projectRoot);
-		const reposRoot = path.dirname(projectRoot);
-		const app = createApp(
-			makeConfig({ roots: [{ label: "root", path: reposRoot }] }),
-		);
-		const response = await supertest(app).get(
-			`/api/health?repo=root/${repoName}`,
-		);
-		expect(response.status).toBe(200);
-		expect(response.body.gitRepo).toBe(true);
-		expect(response.body.writesAllowed).toBe(false);
-	});
-
 	test("returns 404 when repo does not exist", async () => {
 		const app = createApp(
-			makeConfig({ roots: [{ label: "root", path: "/tmp" }] }),
+			makeConfig({ roots: [{ label: "root", path: os.tmpdir() }] }),
 		);
 		const response = await supertest(app).get(
-			"/api/health?repo=nonexistent-repo",
+			"/api/health?repo=root/rift-nonexistent-repo",
 		);
 		expect(response.status).toBe(404);
 		expect(response.body.error.code).toBe("NOT_FOUND");
