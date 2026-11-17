@@ -222,7 +222,6 @@ export function fileRoutes(roots: RepoRoot[]): Router {
 				const relPath = path
 					.relative(workingDir, entryPath)
 					.replaceAll("\\", "/");
-				relativePaths.push(entryType === "directory" ? `${relPath}/` : relPath);
 
 				let size = 0;
 				if (dirent.isFile()) {
@@ -235,7 +234,10 @@ export function fileRoutes(roots: RepoRoot[]): Router {
 					}
 				}
 
+				// An entry and its path are added together, since the ignore
+				// filter matches them by position
 				entries.push({ name: dirent.name, type: entryType, size });
+				relativePaths.push(entryType === "directory" ? `${relPath}/` : relPath);
 			}
 
 			// In a git repo, leave out what it ignores

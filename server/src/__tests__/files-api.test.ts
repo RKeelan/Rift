@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import type { Dirent, Stats } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -303,6 +304,48 @@ describe("GET /api/files (gitignore filtering)", () => {
 
 		expect(res.status).toBe(200);
 		expect(res.body.entries).toEqual([]);
+	});
+
+	test("filters each entry by its own path when another cannot be read", async () => {
+		const dir = path.join(gitReposRoot, "git-repo", "shifted");
+		await fs.mkdir(dir);
+		await fs.writeFile(path.join(dir, "a-gone.txt"), "gone");
+		await fs.writeFile(path.join(dir, "b.log"), "ignored by *.log");
+		await fs.writeFile(path.join(dir, "c.txt"), "visible");
+
+		// The first file the directory lists goes before its size is read, as
+		// one deleted meanwhile would. A file system lists in an order of its
+		// own, so the test sorts what it lists.
+		const readdir = fs.readdir as (...args: unknown[]) => Promise<Dirent[]>;
+		const stat = fs.stat as (...args: unknown[]) => Promise<Stats>;
+		const readdirSpy = spyOn(fs, "readdir").mockImplementation((async (
+			...args: unknown[]
+		) => {
+			const found = await readdir(...args);
+			return found.sort((a, b) => a.name.localeCompare(b.name));
+		}) as typeof fs.readdir);
+		const statSpy = spyOn(fs, "stat").mockImplementation((async (
+			...args: unknown[]
+		) => {
+			if (String(args[0]).endsWith("a-gone.txt")) {
+				throw Object.assign(new Error("no such file"), { code: "ENOENT" });
+			}
+			return stat(...args);
+		}) as typeof fs.stat);
+		try {
+			const res = await supertest(gitApp).get(
+				"/api/files?repo=root/git-repo&path=shifted",
+			);
+
+			expect(res.status).toBe(200);
+			expect(res.body.entries).toEqual([
+				{ name: "c.txt", type: "file", size: 7 },
+			]);
+		} finally {
+			readdirSpy.mockRestore();
+			statSpy.mockRestore();
+			await fs.rm(dir, { recursive: true, force: true });
+		}
 	});
 });
 
