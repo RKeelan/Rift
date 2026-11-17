@@ -16,6 +16,7 @@ import { countGitTime, type GitTime } from "./runGit.js";
 import { fileRoutes } from "./routes/files.js";
 import { gitRoutes } from "./routes/git.js";
 import { repoRoutes } from "./routes/repos.js";
+import { MAX_FILE_SIZE } from "./textFile.js";
 
 export type { RepoRoot };
 
@@ -278,6 +279,13 @@ function serverTiming(
 	countGitTime(git, next);
 }
 
+// The largest request body the server reads. A save's body holds the file's
+// text as a JSON string, which writes a quote, a backslash, a tab or a line
+// break as two bytes, and a control character with no short form as six.
+// The limit has room for text of MAX_FILE_SIZE made of nothing else, so it
+// never refuses text that the save's own check of its size would accept.
+const MAX_BODY_SIZE = 6 * MAX_FILE_SIZE + 64 * 1024;
+
 export function createApp(config: AppConfig): express.Express {
 	const app = express();
 	const router = express.Router();
@@ -292,7 +300,7 @@ export function createApp(config: AppConfig): express.Express {
 	app.use(crossOriginGate());
 	app.use(writeGate(config.allowWrites));
 
-	router.use(express.json({ limit: "1mb" }));
+	router.use(express.json({ limit: MAX_BODY_SIZE }));
 
 	router.get("/api/health", async (req, res) => {
 		const repoName = req.query.repo as string | undefined;

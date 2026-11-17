@@ -478,6 +478,38 @@ describe("PUT /api/files/content", () => {
 		expect(res.body.error.code).toBe("NOT_FOUND");
 	});
 
+	test("saves 1 MB of text whatever it takes as JSON", async () => {
+		// A control character with no short form is six bytes in a JSON
+		// string, the most any character takes for each byte of the file, so
+		// this body is about 6 MB for a file of 1 MB.
+		const filePath = path.join(repoDir, "controls.txt");
+		const content = String.fromCharCode(1).repeat(1024 * 1024);
+		await fs.writeFile(filePath, "one\n");
+		const initialStat = await fs.stat(filePath);
+
+		const res = await supertest(app)
+			.put(`/api/files/content?repo=${repoRef}&path=controls.txt`)
+			.send({ content, expectedMtimeMs: initialStat.mtimeMs });
+
+		expect(res.status).toBe(200);
+		expect((await fs.stat(filePath)).size).toBe(content.length);
+		await fs.rm(filePath);
+	});
+
+	test("returns 413 for a body too large to read", async () => {
+		const initialStat = await fs.stat(path.join(repoDir, "editable.txt"));
+
+		const res = await supertest(app)
+			.put(`/api/files/content?repo=${repoRef}&path=editable.txt`)
+			.send({
+				content: "x".repeat(7 * 1024 * 1024),
+				expectedMtimeMs: initialStat.mtimeMs,
+			});
+
+		expect(res.status).toBe(413);
+		expect(res.body.error.code).toBe("FILE_TOO_LARGE");
+	});
+
 	test("returns 413 when the updated content exceeds 1 MB", async () => {
 		const initialStat = await fs.stat(path.join(repoDir, "editable.txt"));
 		const tooLarge = "x".repeat(1024 * 1024 + 1);
