@@ -43,15 +43,6 @@ interface DiffResponse {
 
 const PAGE_SIZE = 25;
 
-const STATUS_LABELS: Record<string, string> = {
-	A: "A",
-	M: "M",
-	D: "D",
-	R: "R",
-	C: "C",
-	T: "T",
-};
-
 function formatRelativeDate(isoDate: string): string {
 	const date = new Date(isoDate);
 	const now = new Date();
@@ -76,7 +67,6 @@ function failureOf(err: unknown): LoadFailureReason {
 }
 
 function StatusBadge({ status }: { status: string }) {
-	const label = STATUS_LABELS[status] ?? status;
 	const className =
 		status === "A"
 			? "added"
@@ -86,7 +76,9 @@ function StatusBadge({ status }: { status: string }) {
 					? "renamed"
 					: "modified";
 	return (
-		<span className={`history-badge history-badge--${className}`}>{label}</span>
+		<span className={`history-badge history-badge--${className}`}>
+			{status}
+		</span>
 	);
 }
 

@@ -18,8 +18,6 @@ import { gitRoutes } from "./routes/git.js";
 import { repoRoutes } from "./routes/repos.js";
 import { MAX_FILE_SIZE } from "./textFile.js";
 
-export type { RepoRoot };
-
 export interface AppConfig {
 	port: number;
 	roots: RepoRoot[];

@@ -29,7 +29,8 @@ If `REPOS_ROOT` is unset, Rift infers it from the current working directory. Whe
 Set `REPOS_ROOT` explicitly to override that behaviour:
 
 ```powershell
-REPOS_ROOT=/path/to/repos bun run dev
+$env:REPOS_ROOT = "C:\path\to\repos"
+bun run dev
 ```
 
 ### Multiple roots
@@ -133,14 +134,15 @@ tailscale serve --bg --set-path=/rift 13000
 
 `--set-path` strips the prefix before forwarding, so the server still receives `/` and `/api/...` and needs no base-path handling of its own. Only browser-facing URLs know about the prefix: the Vite dev server proxies `/rift/api` to the API with the same prefix stripped, so development and production behave alike.
 
-Changing the base path means changing it in three places that must agree — `base` in the Vite config, the `BASE` constant in `client/src/__tests__/pwa.test.ts`, and the `--set-path` argument in the `tailscale` script. The PWA tests fail if the first two diverge.
+Changing the base path means changing it in three places that must agree — `base` in the Vite config, the `BASE` constant in `client/src/__tests__/pwa.test.ts`, and the `--set-path` argument in the `tailscale` script. The PWA tests fail if the first two diverge. Two development scripts assume it as well: the prefix `scripts/emulator-proxy.ts` strips, and the default `--client` address in `scripts/measure-speed.ts`.
 
 Reinstall the PWA after changing the base path. An installed app keeps its original `start_url`, and its service worker keeps the scope it was registered with, so it will not follow the app to a new path. Uninstall it and clear the site data for the host before installing again.
 
 Set `REPOS_ROOT` explicitly for production in the same way:
 
 ```powershell
-REPOS_ROOT=/path/to/repos bun run prod
+$env:REPOS_ROOT = "C:\path\to\repos"
+bun run prod
 ```
 
 ## Development
@@ -148,7 +150,7 @@ REPOS_ROOT=/path/to/repos bun run prod
 ```powershell
 bun check            # type check every workspace
 bun run build        # type check, then build the server and client
-bun test             # run tests
+bun run test         # run the server's tests, then the client's
 bun run lint         # lint with Biome
 bun run format:check # check formatting with Biome
 ```

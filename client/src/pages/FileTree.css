@@ -70,26 +70,9 @@
 
 /* Messages and states */
 
-.files-error {
-	padding: 2rem 1rem;
-	text-align: center;
-	color: var(--color-error);
-}
-
 .files-truncated {
 	padding: 0.75rem 1rem 0;
 	text-align: center;
 	color: var(--color-text-secondary);
 	font-size: 0.875rem;
-}
-
-/* Editor */
-
-.editor-container {
-	flex: 1;
-	overflow: hidden;
-}
-
-.editor-container .cm-editor {
-	height: 100%;
 }

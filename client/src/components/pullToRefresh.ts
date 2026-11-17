@@ -18,8 +18,6 @@ export const PULL_DRAG_RATE = 0.5;
 export const PULL_THRESHOLD = 64;
 /** How far the finger moves before the touch counts as a pull or not. */
 export const PULL_SLOP = 8;
-/** The indicator's diameter, which it starts hidden above the top by. */
-export const INDICATOR_SIZE = 40;
 /** How long the indicator takes to settle, or to go. */
 export const SETTLE_MS = 200;
 

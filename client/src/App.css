@@ -95,19 +95,6 @@ body,
 	isolation: isolate;
 }
 
-.page {
-	flex: 1;
-	overflow-y: auto;
-	-webkit-overflow-scrolling: touch;
-	padding: 1rem;
-}
-
-.page h1 {
-	font-size: 1.5rem;
-	font-weight: 600;
-	margin-bottom: 1rem;
-}
-
 /* Touch targets */
 button,
 a,

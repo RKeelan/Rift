@@ -66,7 +66,7 @@ export default defineConfig({
 			manifest: {
 				name: "Rift",
 				short_name: "Rift",
-				description: "Mobile-first coding agent frontend",
+				description: "Mobile-first front-end for local repositories",
 				theme_color: "#121212",
 				background_color: "#121212",
 				display: "standalone",
@@ -109,12 +109,10 @@ export default defineConfig({
 			[`${BASE_PATH}/api`]: {
 				target: "http://localhost:13000",
 				changeOrigin: true,
-				ws: true,
 				rewrite: (path: string) =>
 					path.replace(new RegExp(`^${BASE_PATH}`), ""),
 				configure: (proxy) => {
 					proxy.on("proxyReq", markRemoteRequest);
-					proxy.on("proxyReqWs", markRemoteRequest);
 				},
 			},
 		},

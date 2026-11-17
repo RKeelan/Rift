@@ -8,8 +8,8 @@ import { apiUrl } from "./apiUrl.ts";
 // finger lifts and the real request goes out, then a steady stream while any
 // API request is outstanding.
 
-/** Marks a request as a keep-awake ping; the service worker leaves these alone. */
-export const KEEP_AWAKE_PARAM = "keepawake";
+/** Marks a request as a keep-awake ping, for whoever reads the requests. */
+const KEEP_AWAKE_PARAM = "keepawake";
 export const PING_INTERVAL_MS = 10;
 // A request this long is no longer a quick interaction, and a radio that has
 // been kept awake this long gains nothing from further pings.
