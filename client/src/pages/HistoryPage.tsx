@@ -64,10 +64,9 @@ function formatRelativeDate(isoDate: string): string {
 	if (hours < 24) return `${hours}h ago`;
 	const days = Math.floor(hours / 24);
 	if (days < 30) return `${days}d ago`;
-	const months = Math.floor(days / 30);
-	if (months < 12) return `${months}mo ago`;
-	const years = Math.floor(days / 365);
-	return `${years}y ago`;
+	// Twelve 30-day months come to 360 days, five short of a year.
+	if (days < 365) return `${Math.min(Math.floor(days / 30), 11)}mo ago`;
+	return `${Math.floor(days / 365)}y ago`;
 }
 
 // Why a read failed: for want of an answer, which the screen says in place of

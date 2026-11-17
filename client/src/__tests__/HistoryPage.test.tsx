@@ -193,3 +193,31 @@ describe("HistoryPage when the server doesn't answer", () => {
 		expect(screen.queryByText("Couldn't reach the Rift server")).toBeNull();
 	});
 });
+
+describe("HistoryPage's commit dates", () => {
+	test("gives the last days of a commit's first year in months, not as no years", async () => {
+		const DAY_MS = 24 * 60 * 60 * 1000;
+		const daysAgo = (days: number) =>
+			new Date(Date.now() - days * DAY_MS - 60_000).toISOString();
+		globalThis.fetch = mock((input: string | URL | Request) =>
+			Promise.resolve(
+				json({
+					commits: String(input).includes("/api/git/log")
+						? [
+								{ ...COMMIT, hash: "a".repeat(40), date: daysAgo(45) },
+								{ ...COMMIT, hash: "b".repeat(40), date: daysAgo(362) },
+								{ ...COMMIT, hash: "c".repeat(40), date: daysAgo(365) },
+							]
+						: [],
+				}),
+			),
+		) as unknown as typeof fetch;
+		const { container } = renderHistory();
+
+		await screen.findAllByText("Add a log");
+		const dates = [...container.querySelectorAll(".history-commit-date")].map(
+			(date) => date.textContent,
+		);
+		expect(dates).toEqual(["1mo ago", "11mo ago", "1y ago"]);
+	});
+});
