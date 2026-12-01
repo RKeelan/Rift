@@ -1304,11 +1304,11 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 	// GET /api/git/commit/:hash?repo=<name>
 	router.get("/commit/:hash", async (req, res) => {
 		const { hash } = req.params;
-		if (!/^[0-9a-f]{7,40}$/.test(hash)) {
+		if (!/^[0-9a-f]{7,64}$/.test(hash)) {
 			res.status(400).json({
 				error: {
 					code: "INVALID_HASH",
-					message: "Hash must be 7-40 lowercase hex characters",
+					message: "Hash must be 7-64 lowercase hex characters",
 				},
 			});
 			return;
@@ -1387,11 +1387,11 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 	// GET /api/git/commit/:hash/diff?repo=<name>&path=<file>
 	router.get("/commit/:hash/diff", async (req, res) => {
 		const { hash } = req.params;
-		if (!/^[0-9a-f]{7,40}$/.test(hash)) {
+		if (!/^[0-9a-f]{7,64}$/.test(hash)) {
 			res.status(400).json({
 				error: {
 					code: "INVALID_HASH",
-					message: "Hash must be 7-40 lowercase hex characters",
+					message: "Hash must be 7-64 lowercase hex characters",
 				},
 			});
 			return;
