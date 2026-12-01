@@ -92,11 +92,6 @@
 	cursor: pointer;
 }
 
-.text-file-editor-button:disabled {
-	opacity: 0.5;
-	cursor: default;
-}
-
 .text-file-editor-button--primary {
 	background: var(--color-primary);
 	border-color: var(--color-primary);
@@ -363,7 +358,7 @@ button.text-file-editor-name[aria-disabled="true"] {
 	padding: 0 0.75rem 0 0.875rem;
 	color: #ffa198;
 	white-space: pre;
-	font-family: "SF Mono", "Fira Code", "Fira Mono", Menlo, Consolas, monospace;
+	font-family: var(--font-mono);
 	/* The editor's own text size and line height. */
 	font-size: 16px;
 	line-height: 1.5;

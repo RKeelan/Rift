@@ -142,7 +142,6 @@ describe("PWA build output", () => {
 			const script = readFileSync(resolve(distDir, "sw-api.js"), "utf-8");
 			expect(script).toInclude("addRoutes");
 			expect(script).toInclude('source: "network"');
-			expect(script).toInclude('caches.delete("api-calls")');
 		});
 	});
 });

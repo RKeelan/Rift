@@ -56,20 +56,12 @@ export function useApi() {
 			abortControllers.current.push(controller);
 
 			try {
-				const headers: Record<string, string> = {
-					...(fetchOptions.headers as Record<string, string>),
-				};
-				if (fetchOptions.body) {
-					headers["Content-Type"] ??= "application/json";
-				}
-
 				const response = await serverFetch(url, {
 					...fetchOptions,
 					// A caller's own signal, such as a timeout, aborts the request too.
 					signal: fetchOptions.signal
 						? AbortSignal.any([controller.signal, fetchOptions.signal])
 						: controller.signal,
-					headers,
 				});
 
 				if (!response.ok) {

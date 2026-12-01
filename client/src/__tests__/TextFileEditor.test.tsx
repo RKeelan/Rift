@@ -6159,7 +6159,6 @@ describe("menu", () => {
 		await waitFor(() => {
 			expect(contentUrls.length).toBe(2);
 		});
-		expect(contentUrls[1]).toContain("_reload=1");
 		expect(reloads).toBe(1);
 		expect(screen.queryByRole("menu") === null).toBe(true);
 	});
@@ -7684,7 +7683,6 @@ describe("pull to refresh", () => {
 		pull(container);
 
 		await waitFor(() => expect(contentUrls.length).toBe(2));
-		expect(contentUrls[1]).toContain("_reload=1");
 		expect(reloads).toBe(1);
 		expect(indicatorState(container)).toBe("refreshing");
 

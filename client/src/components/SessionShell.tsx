@@ -41,7 +41,7 @@ import { FilesPage } from "../pages/FilesPage.tsx";
 import { HistoryPage } from "../pages/HistoryPage.tsx";
 import {
 	DASHBOARD_LOCATION,
-	NEW_TAB_LOCATION,
+	locationOf,
 	sameLocation,
 	type TabLocation,
 } from "../tabSession.ts";
@@ -323,9 +323,10 @@ export function SessionShell() {
 	}, [activeRepo, tabClaims, goBack]);
 	useBackGesture(canGoBack, handleBack);
 
-	const locationOf = (repo: string) => tabLocations[repo] ?? NEW_TAB_LOCATION;
+	const tabLocationOf = (repo: string) =>
+		locationOf({ locations: tabLocations }, repo);
 	const view =
-		activeRepo === null ? DASHBOARD_LOCATION : locationOf(activeRepo);
+		activeRepo === null ? DASHBOARD_LOCATION : tabLocationOf(activeRepo);
 
 	// The tab waits, unbuilt, while it takes in the URL the page loaded at, so
 	// it never opens where it last was.
@@ -382,7 +383,7 @@ export function SessionShell() {
 				{built
 					.filter((repo) => openRepos.includes(repo))
 					.map((repo) => {
-						const location = locationOf(repo);
+						const location = tabLocationOf(repo);
 						return (
 							<RepoTab
 								key={repo}

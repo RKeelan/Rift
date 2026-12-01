@@ -23,12 +23,10 @@ export function useGitRepo(repo: string | null) {
 	// on moving between tabs, can still turn an editor with unsaved edits
 	// read-only, but those edits stay kept as a draft.
 	const [writesAllowed, setWritesAllowed] = useState<boolean | null>(null);
-	const [loading, setLoading] = useState(true);
 
 	const check = useCallback(async () => {
 		if (!repo) {
 			setIsGitRepo(null);
-			setLoading(false);
 			return;
 		}
 		// The server rejects a repo it cannot resolve, which is distinct from
@@ -59,7 +57,6 @@ export function useGitRepo(repo: string | null) {
 			setIsGitRepo(true);
 			setWritesAllowed((known) => known ?? true);
 		}
-		setLoading(false);
 	}, [repo, request]);
 
 	useEffect(() => {
@@ -68,7 +65,6 @@ export function useGitRepo(repo: string | null) {
 
 	return {
 		isGitRepo,
-		loading,
 		repoMissing,
 		writesAllowed,
 		recheckGitRepo: check,
