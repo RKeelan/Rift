@@ -157,10 +157,14 @@ interface EditorChangeDecorationsOptions {
 }
 
 /**
- * A new file adds every one of its lines. The empty line the editor shows
- * after a final newline is not one of them, as git's diff of the file agrees.
+ * Marks each of a file's lines as one kind of change. The empty line the
+ * editor shows after a final newline is not one of them, as git's diff of the
+ * file agrees.
  */
-function getUntrackedChangeDecorations(content: string): ChangeDecorationsData {
+function getWholeFileDecorations(
+	content: string,
+	kind: ChangeLineKind,
+): ChangeDecorationsData {
 	const lineCount =
 		content === ""
 			? 0
@@ -168,11 +172,16 @@ function getUntrackedChangeDecorations(content: string): ChangeDecorationsData {
 
 	return {
 		lineHighlights: Array.from({ length: lineCount }, (_line, index) => ({
-			kind: "added",
+			kind,
 			lineNumber: index + 1,
 		})),
 		deletedChunks: [],
 	};
+}
+
+/** A new file adds every one of its lines. */
+function getUntrackedChangeDecorations(content: string): ChangeDecorationsData {
+	return getWholeFileDecorations(content, "added");
 }
 
 /**
@@ -181,17 +190,7 @@ function getUntrackedChangeDecorations(content: string): ChangeDecorationsData {
  * untracked file marks every line as added.
  */
 function getDeletedFileDecorations(content: string): ChangeDecorationsData {
-	if (!content) {
-		return { lineHighlights: [], deletedChunks: [] };
-	}
-
-	return {
-		lineHighlights: content.split("\n").map((_line, index) => ({
-			kind: "deleted",
-			lineNumber: index + 1,
-		})),
-		deletedChunks: [],
-	};
+	return getWholeFileDecorations(content, "deleted");
 }
 
 function getDiffDecorations(diff: string): ChangeDecorationsData {

@@ -325,6 +325,19 @@ describe("getEditorChangeDecorations", () => {
 		expect(decorations.deletedChunks).toEqual([]);
 	});
 
+	test("leaves the empty line after a deleted file's final newline unmarked", () => {
+		const decorations = getEditorChangeDecorations({
+			currentContent: "line 1\nline 2\n",
+			loadedContent: "line 1\nline 2\n",
+			changeType: "deleted",
+		});
+
+		expect(decorations.lineHighlights).toEqual([
+			{ kind: "deleted", lineNumber: 1 },
+			{ kind: "deleted", lineNumber: 2 },
+		]);
+	});
+
 	test("reads changed lines that begin with dashes or pluses from git's diff", () => {
 		const content = "a\n++i;\nb\n";
 
