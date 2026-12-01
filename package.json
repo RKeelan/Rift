@@ -5,7 +5,7 @@
   "workspaces": ["shared", "server", "client"],
   "scripts": {
     "dev": "bun run --parallel --filter server --filter client dev",
-    "prod": "bun run build && bun run --filter server dev",
+    "prod": "bun run build && bun server/dist/index.js",
     "tailscale": "tailscale serve --bg --set-path=/rift 13000",
     "build": "bun check && bun run --filter server build && bun run --filter client build",
     "lint": "biome lint .",
