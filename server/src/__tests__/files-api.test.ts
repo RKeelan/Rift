@@ -347,6 +347,34 @@ describe("GET /api/files (gitignore filtering)", () => {
 			await fs.rm(dir, { recursive: true, force: true });
 		}
 	});
+
+	test("filters a folder whose paths together pass the command-line limit", async () => {
+		// 1,500 paths of 40 characters each come to 60,000, past Windows'
+		// 32,767.
+		const dir = path.join(gitReposRoot, "git-repo", "crowded");
+		await fs.mkdir(dir);
+		const ignored = Array.from(
+			{ length: 1500 },
+			(_, i) => `an-entry-with-a-long-name-${String(i).padStart(4, "0")}.log`,
+		);
+		await Promise.all(
+			[...ignored, "spaced name.txt", "ünïcode.log"].map((name) =>
+				fs.writeFile(path.join(dir, name), "x"),
+			),
+		);
+		try {
+			const res = await supertest(gitApp).get(
+				"/api/files?repo=root/git-repo&path=crowded",
+			);
+
+			expect(res.status).toBe(200);
+			expect(res.body.entries).toEqual([
+				{ name: "spaced name.txt", type: "file", size: 1 },
+			]);
+		} finally {
+			await fs.rm(dir, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("GET /api/files/content", () => {

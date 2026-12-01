@@ -27,16 +27,17 @@ interface DirEntry {
 // A line of `git check-ignore --verbose --non-matching`: the ignore file,
 // line number and pattern that matched the path, all empty when none did,
 // then a tab and the path.
-const CHECK_IGNORE_LINE = /^(.*?):(\d*):(.*)\t(.*)$/;
-
 /**
  * The paths, of those given, that the repo's ignore rules leave out, or null
  * when the directory is not in a repository, where check-ignore fails.
  *
- * `--verbose --non-matching` has git print a line for every path, ignored or
- * not, naming any pattern that matched, including a negated one, starting
- * with "!", which keeps its path. check-ignore exits 1 when it ignores none
- * of the paths, which is no failure.
+ * The paths go to git on its standard input, since a large directory's would
+ * pass Windows' limit on the length of a command line. `--verbose
+ * --non-matching -z` has git print four NUL-terminated fields for every path,
+ * ignored or not: the ignore file, the line, the pattern that matched, empty
+ * when none did, and the path. A negated pattern, starting with "!", keeps its
+ * path. check-ignore exits 1 when it ignores none of the paths, which is no
+ * failure.
  */
 async function getIgnoredPaths(
 	workingDir: string,
@@ -48,26 +49,21 @@ async function getIgnoredPaths(
 	try {
 		output = await gitText(
 			workingDir,
-			[
-				"-c",
-				"core.quotePath=false",
-				"check-ignore",
-				"--verbose",
-				"--non-matching",
-				"--",
-				...entries,
-			],
-			{ accept: ({ exitCode }) => exitCode === 1 },
+			["check-ignore", "--verbose", "--non-matching", "--stdin", "-z"],
+			{
+				input: entries.map((entry) => `${entry}\0`).join(""),
+				accept: ({ exitCode }) => exitCode === 1,
+			},
 		);
 	} catch {
 		return null;
 	}
 
 	const ignored = new Set<string>();
-	for (const line of output.split("\n")) {
-		const match = CHECK_IGNORE_LINE.exec(line);
-		if (!match) continue;
-		const [, , , pattern, raw] = match;
+	const fields = output.split("\0");
+	for (let i = 0; i + 3 < fields.length; i += 4) {
+		const pattern = fields[i + 2];
+		const raw = fields[i + 3];
 		if (pattern === "" || pattern.startsWith("!")) continue;
 		// Normalise to forward slashes so Windows backslashes match
 		const entry = raw.replaceAll("\\", "/");
