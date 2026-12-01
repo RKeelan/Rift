@@ -441,3 +441,43 @@ describe("GET /api/git/commit/:hash/diff (not a git repo)", () => {
 		expect(res.body.error.code).toBe("NOT_GIT_REPO");
 	});
 });
+
+describe("GET /api/git/commit/:hash (SHA-256 repo)", () => {
+	let reposRoot: string;
+	let app: ReturnType<typeof createApp>;
+	let commitHash: string;
+
+	beforeAll(async () => {
+		reposRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rift-sha256-"));
+		const repoDir = path.join(reposRoot, repoName);
+		await fs.mkdir(repoDir);
+		execSync("git init --object-format=sha256", { cwd: repoDir });
+		execSync('git config user.email "test@test.com"', { cwd: repoDir });
+		execSync('git config user.name "Test Author"', { cwd: repoDir });
+		await fs.writeFile(path.join(repoDir, "alpha.txt"), "alpha\n");
+		execSync("git add alpha.txt", { cwd: repoDir });
+		execSync('git commit -m "add alpha"', { cwd: repoDir });
+		commitHash = getHash(repoDir, "add alpha");
+		app = createApp(makeConfig(reposRoot));
+	});
+
+	afterAll(async () => {
+		await fs.rm(reposRoot, { recursive: true, force: true });
+	});
+
+	test("shows a commit and its diff by their 64-digit hash", async () => {
+		expect(commitHash).toMatch(/^[0-9a-f]{64}$/);
+
+		const commit = await supertest(app).get(
+			`/api/git/commit/${commitHash}?repo=${repoRef}`,
+		);
+		expect(commit.status).toBe(200);
+		expect(commit.body.hash).toBe(commitHash);
+
+		const diff = await supertest(app).get(
+			`/api/git/commit/${commitHash}/diff?repo=${repoRef}&path=alpha.txt`,
+		);
+		expect(diff.status).toBe(200);
+		expect(diff.body.diff).toContain("+alpha");
+	});
+});
