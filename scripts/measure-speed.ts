@@ -42,8 +42,17 @@ const { values: options } = parseArgs({
 		serial: { type: "string" },
 		adb: { type: "string" },
 		"other-repo": { type: "string" },
+		help: { type: "boolean", short: "h" },
 	},
 });
+
+// The usage is the comment at the top of this file.
+if (options.help) {
+	const source = await Bun.file(import.meta.path).text();
+	const header = source.slice(0, source.indexOf("\nimport "));
+	console.log(header.replace(/^\/\/ ?/gm, ""));
+	process.exit(0);
+}
 
 const MODES = ["all", "server", "spawn", "client", "device"];
 const mode = options.mode ?? "all";
@@ -1235,14 +1244,15 @@ class Client {
 		);
 	}
 
-	// Stages the first change from its strip. With sides to switch between,
-	// the file's name no longer being greyed out shows that the status has
+	// Stages the first change from its strip. The file's name, which switches
+	// to its staged side, no longer being greyed out shows that the status has
 	// caught up.
 	async stageFromStrip(record = true) {
-		const conditions: Record<string, string> = {};
-		if (record && (await this.hasSwitch())) {
-			conditions.status = `${this.sideSwitch()}.getAttribute("aria-disabled") === "false"`;
-		}
+		const conditions: Record<string, string> = record
+			? {
+					status: `${this.sideSwitch()}.getAttribute("aria-disabled") === "false"`,
+				}
+			: {};
 		await this.fromStrip("stage a change from its strip", conditions, record);
 	}
 
@@ -1256,10 +1266,6 @@ class Client {
 	// The file's name in the bar on screen, which switches to its other side.
 	private sideSwitch() {
 		return `document.querySelector(${js(`${ACTIVE} button.text-file-editor-name`)})`;
-	}
-
-	hasSwitch() {
-		return this.browser.evaluate<boolean>(`Boolean(${this.sideSwitch()})`);
 	}
 
 	// Moves between the file's unstaged and staged changes from its name,
@@ -1322,14 +1328,19 @@ class Client {
 		await this.save(start);
 	}
 
-	// Times a save until the Save button gives way, and until the diff has
-	// been read again and the change's strip is ready.
+	// Times a save until the Save button is greyed out, as it is with nothing
+	// to save, and until the diff has been read again and the change's strip
+	// is ready.
 	private async save(start: string) {
+		const saved = `(() => {
+			const button = ${this.saveButton()};
+			return button?.textContent === "Save" && button.getAttribute("aria-disabled") === "true";
+		})()`;
 		await this.measure(
 			"save",
 			{
-				saved: `!${this.saveButton()}`,
-				done: `!${this.saveButton()} && document.querySelector(${js(`${ACTIVE} .cm-changeStrip[data-start="${start}"] [aria-disabled="false"]`)})`,
+				saved,
+				done: `${saved} && document.querySelector(${js(`${ACTIVE} .cm-changeStrip[data-start="${start}"] [aria-disabled="false"]`)})`,
 			},
 			await this.point(this.saveButton()),
 		);
@@ -1424,15 +1435,13 @@ async function runInteractions(browser: Browser, client: Client, file: string) {
 		if (otherRepo !== undefined) await client.switchTabs();
 		await client.pickAndUnpick();
 		await client.stageFromStrip();
-		if (await client.hasSwitch()) {
-			// A second change staged leaves one to remain once the first is
-			// unstaged, which the staged side needs to redraw its strips.
-			await client.scrollToStrip();
-			await client.stageFromStrip(false);
-			await client.flip("Staged");
-			await client.unstageFromStrip();
-			await client.flip("Unstaged");
-		}
+		// A second change staged leaves one to remain once the first is
+		// unstaged, which the staged side needs to redraw its strips.
+		await client.scrollToStrip();
+		await client.stageFromStrip(false);
+		await client.flip("Staged");
+		await client.unstageFromStrip();
+		await client.flip("Unstaged");
 		await client.back();
 		// Unstaging what is left of the file puts its index entry back as it
 		// was, and the Files tab reads the status again when it opens.
