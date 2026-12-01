@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { cleanup, render } from "@testing-library/react";
-import { DiffViewer, containsUnifiedDiff } from "../components/DiffViewer.tsx";
+import { DiffViewer } from "../components/DiffViewer.tsx";
 
 afterEach(cleanup);
 
@@ -12,39 +12,6 @@ const SAMPLE_DIFF = `--- a/src/index.ts
  const app = express();
 -app.listen(3000);
 +app.listen(8080);`;
-
-describe("containsUnifiedDiff", () => {
-	test("returns true for a valid unified diff", () => {
-		expect(containsUnifiedDiff(SAMPLE_DIFF)).toBe(true);
-	});
-
-	test("returns true when diff is embedded in other text", () => {
-		const text = `Some preamble text\n${SAMPLE_DIFF}\nTrailing text`;
-		expect(containsUnifiedDiff(text)).toBe(true);
-	});
-
-	test("returns false for plain text with just ---", () => {
-		expect(containsUnifiedDiff("---\nSome content")).toBe(false);
-	});
-
-	test("returns false for --- and +++ without file paths", () => {
-		expect(containsUnifiedDiff("---\n+++\n@@ something")).toBe(false);
-	});
-
-	test("returns false for --- a/file and +++ b/file without @@ hunk header", () => {
-		expect(
-			containsUnifiedDiff("--- a/file.ts\n+++ b/file.ts\nno hunk header"),
-		).toBe(false);
-	});
-
-	test("returns false for empty string", () => {
-		expect(containsUnifiedDiff("")).toBe(false);
-	});
-
-	test("returns false for unrelated content", () => {
-		expect(containsUnifiedDiff("Hello world\nfoo bar")).toBe(false);
-	});
-});
 
 describe("DiffViewer", () => {
 	test("returns null for empty diff string", () => {
@@ -131,5 +98,41 @@ describe("DiffViewer", () => {
 		expect(container.querySelector("pre.diff-viewer")?.textContent).toContain(
 			"- first bullet",
 		);
+	});
+
+	test("colours the lines of a file the commit added", () => {
+		const diff = [
+			"diff --git a/new.txt b/new.txt",
+			"new file mode 100644",
+			"index 0000000..3b18e51",
+			"--- /dev/null",
+			"+++ b/new.txt",
+			"@@ -0,0 +1,2 @@",
+			"+one",
+			"+two",
+		].join("\n");
+		const { container } = render(<DiffViewer diff={diff} />);
+
+		const added = container.querySelectorAll(".diff-add");
+		expect(Array.from(added, (line) => line.textContent)).toEqual([
+			"+one\n",
+			"+two\n",
+		]);
+		expect(container.querySelectorAll(".diff-remove").length).toBe(0);
+	});
+
+	test("colours a removed -- line and an added ++ line", () => {
+		const diff = [
+			"--- a/notes.md",
+			"+++ b/notes.md",
+			"@@ -1,2 +1,2 @@",
+			" title",
+			"----",
+			"++++",
+		].join("\n");
+		const { container } = render(<DiffViewer diff={diff} />);
+
+		expect(container.querySelector(".diff-remove")?.textContent).toBe("----\n");
+		expect(container.querySelector(".diff-add")?.textContent).toBe("++++\n");
 	});
 });
