@@ -1,17 +1,28 @@
 import "./DiffViewer.css";
 
-/**
- * Detects whether a string contains a unified diff by looking for
- * `--- a/<path>` / `+++ b/<path>` pairs followed by `@@ ... @@` hunk headers.
- *
- * False positives are possible but unlikely given the path requirement.
- */
-export function containsUnifiedDiff(text: string): boolean {
-	return /^--- a\/.+\n\+\+\+ b\/.+\n@@\s/m.test(text);
-}
-
 interface DiffViewerProps {
 	diff: string;
+}
+
+/**
+ * The class of each of a unified diff's lines. Header lines, which run from a
+ * `diff` line to the first `@@` hunk header, are left plain; within a hunk the
+ * first character says what a line is, so a removed `--` line is not taken
+ * for a `---` header.
+ */
+function lineClasses(lines: string[]): string[] {
+	let inHunk = false;
+	return lines.map((line) => {
+		if (line.startsWith("@@")) {
+			inHunk = true;
+			return "diff-line diff-hunk";
+		}
+		if (line.startsWith("diff ")) inHunk = false;
+		if (!inHunk) return "diff-line";
+		if (line.startsWith("+")) return "diff-line diff-add";
+		if (line.startsWith("-")) return "diff-line diff-remove";
+		return "diff-line";
+	});
 }
 
 export function DiffViewer({ diff }: DiffViewerProps) {
@@ -19,37 +30,19 @@ export function DiffViewer({ diff }: DiffViewerProps) {
 		return null;
 	}
 
-	const isUnifiedDiff = containsUnifiedDiff(diff);
 	const lines = diff.split("\n");
+	const classes = lineClasses(lines);
 
 	return (
 		<pre className="diff-viewer">
 			<span className="diff-viewer-lines">
-				{lines.map((line, i) => {
-					let className = "diff-line";
-					if (
-						isUnifiedDiff &&
-						line.startsWith("+") &&
-						!line.startsWith("+++")
-					) {
-						className += " diff-add";
-					} else if (
-						isUnifiedDiff &&
-						line.startsWith("-") &&
-						!line.startsWith("---")
-					) {
-						className += " diff-remove";
-					} else if (isUnifiedDiff && line.startsWith("@@")) {
-						className += " diff-hunk";
-					}
-					return (
-						// biome-ignore lint/suspicious/noArrayIndexKey: diff lines are static and never reordered
-						<span key={`${i}`} className={className}>
-							{line}
-							{"\n"}
-						</span>
-					);
-				})}
+				{lines.map((line, i) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: diff lines are static and never reordered
+					<span key={`${i}`} className={classes[i]}>
+						{line}
+						{"\n"}
+					</span>
+				))}
 			</span>
 		</pre>
 	);
