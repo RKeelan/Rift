@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# /// script
+# dependencies = ["numpy", "pillow"]
+# ///
 """Generate app icons and favicons from source image."""
 
 import sys
@@ -76,10 +79,10 @@ def stretch_highlights(img: Image.Image, target_bg=(250, 243, 230)) -> Image.Ima
 
 def save_ico(img: Image.Image, path: Path) -> None:
     """Save image as .ico with multiple sizes embedded."""
+    # Pillow makes each size from the image it saves, and leaves out any
+    # larger than that image, so it saves from the full-size one.
     sizes = [16, 32, 48]
-    imgs = [img.resize((s, s), Image.LANCZOS) for s in sizes]
-    imgs[0].save(path, format="ICO", sizes=[(s, s) for s in sizes],
-                 append_images=imgs[1:])
+    img.save(path, format="ICO", sizes=[(s, s) for s in sizes])
 
 
 src = Image.open(SRC).convert("RGBA")
@@ -96,13 +99,8 @@ for size, name in [(192, "icon-192-maskable.png"), (512, "icon-512-maskable.png"
     maskable.save(OUT / name)
     print(f"  wrote {name}")
 
-# ── Dark mode icons ──────────────────────────────────────────────────────────
+# ── Dark mode source, for the dark favicon ───────────────────────────────────
 src_dark = stretch_highlights(invert_image(src))
-
-for size, name in [(192, "icon-192-dark.png"), (512, "icon-512-dark.png")]:
-    resized = src_dark.resize((size, size), Image.LANCZOS)
-    resized.save(OUT / name)
-    print(f"  wrote {name}")
 
 # ── Favicons (circular / transparent corners) ────────────────────────────────
 fav_size = 512
