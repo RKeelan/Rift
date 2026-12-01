@@ -35,7 +35,7 @@ describe("useGitRepo", () => {
 			wrapper,
 		});
 
-		await waitFor(() => expect(result.current.loading).toBe(false));
+		await waitFor(() => expect(result.current.isGitRepo).not.toBeNull());
 		expect(result.current.isGitRepo).toBe(true);
 		expect(result.current.repoMissing).toBe(false);
 		expect(result.current.writesAllowed).toBe(true);
@@ -100,7 +100,7 @@ describe("useGitRepo", () => {
 			wrapper,
 		});
 
-		await waitFor(() => expect(result.current.loading).toBe(false));
+		await waitFor(() => expect(result.current.writesAllowed).not.toBeNull());
 		expect(result.current.writesAllowed).toBe(false);
 	});
 
@@ -134,7 +134,7 @@ describe("useGitRepo", () => {
 				wrapper,
 			});
 
-			await waitFor(() => expect(result.current.loading).toBe(false));
+			await waitFor(() => expect(result.current.isGitRepo).not.toBeNull());
 			expect(result.current.repoMissing).toBe(false);
 			unmount();
 		}
@@ -149,7 +149,7 @@ describe("useGitRepo", () => {
 		});
 
 		// A dropped connection must not discard a valid selection.
-		await waitFor(() => expect(result.current.loading).toBe(false));
+		await waitFor(() => expect(result.current.isGitRepo).not.toBeNull());
 		expect(result.current.isGitRepo).toBe(true);
 		expect(result.current.repoMissing).toBe(false);
 		// The server refuses writes itself, so an unreachable one is not taken

@@ -666,7 +666,8 @@ export function getLineChanges(
 
 /**
  * How long the strips ignore taps after a strip staged part of a change, or
- * staged and went on to the next.
+ * staged and went on to the next, and the repo tab strip ignores them after
+ * a tab closes.
  */
 export const STRIP_DOUBLE_TAP_MS = 400;
 
@@ -882,11 +883,11 @@ function getLanguageLoader(filename: string): LanguageLoader | null {
 		case "bash":
 		case "zsh":
 			return async () => {
-				const { StreamLanguage } = await import("@codemirror/language");
-				const { shell } = await import("@codemirror/legacy-modes/mode/shell");
-				return new (await import("@codemirror/language")).LanguageSupport(
-					StreamLanguage.define(shell),
+				const { LanguageSupport, StreamLanguage } = await import(
+					"@codemirror/language"
 				);
+				const { shell } = await import("@codemirror/legacy-modes/mode/shell");
+				return new LanguageSupport(StreamLanguage.define(shell));
 			};
 		default:
 			return null;
@@ -1689,6 +1690,7 @@ export function TextFileEditor({
 		pullRef.current?.finish();
 	});
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new reloadKey rereads the file
 	useEffect(() => {
 		let active = true;
 		const controller = new AbortController();
@@ -1755,12 +1757,11 @@ export function TextFileEditor({
 					// its index blob (`git show :path`), exposed by base-content with
 					// staged=false, so the lines the user selects match what `git diff
 					// --cached` reports for unstaging.
-					const reload = `${reloadToken}.${reloadKey}`;
 					const contentUrl = deleted
-						? `/api/git/base-content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&staged=${staged}&_reload=${reload}`
+						? `/api/git/base-content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&staged=${staged}`
 						: staged
-							? `/api/git/base-content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&staged=false&_reload=${reload}`
-							: `/api/files/content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&_reload=${reload}`;
+							? `/api/git/base-content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&staged=false`
+							: `/api/files/content?repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}`;
 					const response = await serverFetch(contentUrl, {
 						signal: controller.signal,
 					});
@@ -1826,9 +1827,8 @@ export function TextFileEditor({
 		offerStoredDraft,
 	]);
 
-	// Runs after the load above, so a change that also reloads the file, such
-	// as moving between the staged and working views, finds no loaded file to
-	// offer a draft for.
+	// Runs after the load above, so a change that also reloads the file finds
+	// no loaded file to offer a draft for.
 	useEffect(() => {
 		draftsEnabledRef.current = draftsEnabled;
 		draftTargetRef.current = draftsEnabled ? loadedFileRef.current : null;
@@ -2482,15 +2482,14 @@ export function TextFileEditor({
 					// 24px lines, so each tap target in the line-picking gutter
 					// is 24px tall.
 					lineHeight: "1.5",
-					fontFamily:
-						"'SF Mono', 'Fira Code', 'Fira Mono', Menlo, Consolas, monospace",
+					fontFamily: "var(--font-mono)",
 				},
 				".cm-content": {
 					caretColor: "var(--color-primary)",
 					// Room under the last line for what is drawn over the foot.
 					paddingBottom: "calc(4px + var(--editor-foot-inset, 0px))",
 				},
-				".cm-cursor, .cm-dropCursor": {
+				".cm-cursor": {
 					borderLeftColor: "var(--color-primary)",
 				},
 				".cm-selectionBackground, .cm-content ::selection": {
@@ -2503,10 +2502,6 @@ export function TextFileEditor({
 					color: "var(--color-text-muted)",
 					backgroundColor: "var(--color-surface)",
 					borderRight: "1px solid var(--color-border)",
-				},
-				".cm-activeLineGutter": {
-					backgroundColor: "var(--color-surface-raised)",
-					color: "var(--color-text)",
 				},
 				".cm-lineNumbers .cm-gutterElement": {
 					padding: "0 0.625rem 0 0.5rem",

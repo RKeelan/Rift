@@ -151,7 +151,7 @@ export function DashboardPage() {
 					<div className="dashboard-empty">
 						<p>No repositories found</p>
 						<p className="dashboard-empty-hint">
-							Check your `REPOS_ROOT` configuration
+							Check your <code>REPOS_ROOT</code> configuration
 						</p>
 					</div>
 				)}

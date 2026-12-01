@@ -1,9 +1,8 @@
 .diff-viewer {
-	font-family: "SF Mono", "Fira Code", "Fira Mono", Menlo, Consolas, monospace;
+	font-family: var(--font-mono);
 	font-size: 0.8125rem;
 	line-height: 1.4;
 	overflow-x: auto;
-	-webkit-overflow-scrolling: touch;
 	margin: 0;
 	padding: 0.5rem;
 	background: var(--color-bg);

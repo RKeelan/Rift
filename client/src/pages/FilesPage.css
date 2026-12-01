@@ -106,7 +106,6 @@
 .changes-list {
 	flex: 1;
 	overflow-y: auto;
-	-webkit-overflow-scrolling: touch;
 	padding: 1.5rem;
 }
 
@@ -422,7 +421,6 @@
 	flex-direction: column;
 	min-height: 0;
 	overflow-y: auto;
-	-webkit-overflow-scrolling: touch;
 }
 
 .changes-editor-view {

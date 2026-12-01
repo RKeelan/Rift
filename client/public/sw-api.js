@@ -12,8 +12,3 @@ self.addEventListener("install", (event) => {
 		source: "network",
 	});
 });
-
-// Earlier workers cached every API answer without expiry.
-self.addEventListener("activate", (event) => {
-	event.waitUntil(caches.delete("api-calls"));
-});

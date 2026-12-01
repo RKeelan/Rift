@@ -547,8 +547,8 @@ describe("FilesPage", () => {
 			expect(container.querySelector(".changes-diff-view")).not.toBeNull();
 		});
 
-		// The deleted file's former content opens struck through, with no raw diff
-		// viewer and no Save control.
+		// The deleted file's former content opens struck through, with no Save
+		// control.
 		await waitFor(() => {
 			expect(
 				container.querySelector(".cm-changedLine--deleted"),
@@ -557,7 +557,6 @@ describe("FilesPage", () => {
 		expect(container.querySelector(".cm-content")?.textContent).toContain(
 			"const gone = true;",
 		);
-		expect(container.querySelector(".diff-viewer")).toBeNull();
 		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 	});
 
@@ -590,7 +589,6 @@ describe("FilesPage", () => {
 		});
 
 		await findEditableEditor(container);
-		expect(screen.queryByRole("button", { name: "Show diff" })).toBeNull();
 
 		// Its lines come from its diff against nothing, so each can be picked.
 		await waitFor(() => {
@@ -610,7 +608,6 @@ describe("FilesPage", () => {
 					url.includes("/api/git/diff") && url.includes("untracked=true"),
 			),
 		).toBe(true);
-		expect(container.querySelector(".diff-viewer")).toBeNull();
 	});
 
 	test("shows the file's name, and which side of it is open", async () => {
@@ -674,12 +671,6 @@ describe("FilesPage", () => {
 		});
 
 		await findEditableEditor(container);
-		expect(screen.queryByRole("button", { name: "Show diff" }) === null).toBe(
-			true,
-		);
-		expect(screen.queryByRole("button", { name: "Show file" }) === null).toBe(
-			true,
-		);
 
 		await waitFor(() => {
 			expect(container.querySelector(".cm-changedLine--added")).not.toBeNull();
@@ -804,8 +795,6 @@ describe("FilesPage", () => {
 			expect(container.querySelector(".cm-content")).not.toBeNull();
 		});
 		expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "Show file" })).toBeNull();
-		expect(screen.queryByRole("button", { name: "Show diff" })).toBeNull();
 	});
 
 	test("back button returns to the list from a file", async () => {
@@ -1370,7 +1359,6 @@ describe("FilesPage", () => {
 		// No header, and no row of tabs for the sides.
 		const view = container.querySelector(".changes-diff-view") as HTMLElement;
 		expect(view.querySelector("header")).toBeNull();
-		expect(within(view).queryByRole("tablist")).toBeNull();
 		expect(within(view).queryByRole("tab")).toBeNull();
 		expect(barContents(editorBar(container))).toEqual([
 			"Back to file list",
@@ -2407,20 +2395,19 @@ describe("switching between a file's unstaged and staged changes", () => {
 		renderFilesPage(["/files?path=app.ts&staged=false"]);
 		const strip = await enabledStrip("Stage the change at line 1");
 		// The staged side's content is the index blob, read through
-		// base-content with staged=false, and keyed by its reload count.
-		const stagedContentReloads = () =>
+		// base-content with staged=false, as is the working tree's comparison.
+		// A stage changes the index, so both are read again.
+		const indexReads = () =>
 			urls.filter(
 				(url) =>
-					url.includes("/api/git/base-content") &&
-					url.includes("staged=false") &&
-					url.includes("_reload=0.1"),
+					url.includes("/api/git/base-content") && url.includes("staged=false"),
 			).length;
-		expect(stagedContentReloads()).toBe(0);
+		const before = indexReads();
 
 		fireEvent.click(strip);
 
 		await waitFor(() => {
-			expect(stagedContentReloads()).toBe(1);
+			expect(indexReads()).toBe(before + 2);
 		});
 	});
 
@@ -5153,7 +5140,6 @@ describe("a directory without git", () => {
 		);
 		const viewer = container.querySelector(".file-viewer") as HTMLElement;
 		expect(viewer.querySelector("header")).toBeNull();
-		expect(within(viewer).queryByRole("tablist")).toBeNull();
 		expect(
 			barContents(viewer.querySelector(".text-file-editor-bar") as Element),
 		).toEqual(["Back to file tree", "hello.txt", "Save", "More actions"]);

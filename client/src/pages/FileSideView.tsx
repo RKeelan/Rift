@@ -459,7 +459,6 @@ export function useChangeContext({
 					repo: repoName,
 					path,
 					staged: String(staged),
-					_refresh: String(comparisonKey),
 				});
 				const res = await serverFetch(`/api/git/base-content?${params}`, {
 					signal: controller.signal,
@@ -499,7 +498,6 @@ export function useChangeContext({
 		path,
 		staged,
 		showError,
-		comparisonKey,
 	]);
 
 	// A refusal the answer gives is reported as the request's would be.
@@ -623,7 +621,6 @@ export function useChangeContext({
 					repo: repoName,
 					path,
 					staged: String(staged),
-					_refresh: diffKey,
 				});
 				if (diffKind === "untracked") params.set("untracked", "true");
 				const res = await serverFetch(`/api/git/diff?${params}`, {
@@ -664,7 +661,6 @@ export function useChangeContext({
 		staged,
 		diffKind,
 		showError,
-		diffKey,
 		diffRequest,
 		diffGiven,
 		awaitingDiff,

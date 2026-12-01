@@ -253,9 +253,8 @@ export function FilesPage({
 	// The commit message being written, kept per repo so that opening a file or
 	// leaving the tab doesn't lose a message typed on a phone.
 	const commitDraftKey = `rift:commit-draft:${repoName}`;
-	const [commitMessage, setCommitMessage] = useState(() =>
-		readString(commitDraftKey),
-	);
+	// The box reads the stored draft when it appears, below.
+	const [commitMessage, setCommitMessage] = useState("");
 	const [committing, setCommitting] = useState(false);
 	// The short hash of the commit just made, shown for a while after it.
 	const [lastCommit, setLastCommit] = useState<string | null>(null);

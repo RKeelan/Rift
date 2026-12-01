@@ -41,18 +41,6 @@ export default defineConfig({
 		VitePWA({
 			registerType: "autoUpdate",
 			workbox: {
-				clientsClaim: true,
-				skipWaiting: true,
-				runtimeCaching: [
-					{
-						urlPattern: /\/assets\/.*/,
-						handler: "CacheFirst",
-						options: {
-							cacheName: "static-assets",
-							expiration: { maxEntries: 100, maxAgeSeconds: 30 * 24 * 60 * 60 },
-						},
-					},
-				],
 				// API requests are never routed or cached: an answer must be
 				// current, and sw-api.js keeps them away from the worker.
 				importScripts: ["sw-api.js"],
