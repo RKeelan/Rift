@@ -12,10 +12,11 @@ import {
 } from "./access.js";
 import { inWorkTree } from "./gitRepo.js";
 import { type RepoRoot, resolveRepoInRoots } from "./pathUtils.js";
-import { countGitTime, type GitTime } from "./runGit.js";
 import { fileRoutes } from "./routes/files.js";
 import { gitRoutes } from "./routes/git.js";
 import { repoRoutes } from "./routes/repos.js";
+import { parseSessionCommand, sessionRoutes } from "./routes/sessions.js";
+import { countGitTime, type GitTime } from "./runGit.js";
 import { MAX_FILE_SIZE } from "./textFile.js";
 
 export interface AppConfig {
@@ -30,6 +31,9 @@ export interface AppConfig {
 	allowedHosts?: string[];
 	// Whether requests that change the filesystem or a repo are allowed.
 	allowWrites: boolean;
+	// The program and arguments that start a session in a repo, with `{path}`
+	// standing for the repo's path. Left out or null, starting sessions is off.
+	sessionCommand?: string[] | null;
 }
 
 function looksLikeWindowsPath(input: string): boolean {
@@ -225,6 +229,7 @@ export function getConfig(): AppConfig {
 		allowedLogins: parseAllowedLogins(process.env.RIFT_ALLOWED_LOGINS),
 		allowedHosts: parseAllowedHosts(process.env.RIFT_ALLOWED_HOSTS),
 		allowWrites: parseAllowWrites(process.env.RIFT_ALLOW_WRITES),
+		sessionCommand: parseSessionCommand(process.env.RIFT_SESSION_COMMAND),
 	};
 }
 
@@ -329,7 +334,12 @@ export function createApp(config: AppConfig): express.Express {
 
 	router.use("/api/files", fileRoutes(config.roots));
 	router.use("/api/git", gitRoutes(config.roots));
-	router.use("/api/repos", repoRoutes(config.roots));
+	const sessionCommand = config.sessionCommand ?? null;
+	router.use(
+		"/api/repos",
+		repoRoutes(config.roots, sessionCommand !== null && config.allowWrites),
+	);
+	router.use("/api/sessions", sessionRoutes(config.roots, sessionCommand));
 
 	// Production: serve static files from client/dist
 	const clientDist = path.resolve(

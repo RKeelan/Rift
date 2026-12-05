@@ -27,7 +27,12 @@ async function scanForRepos(root: string): Promise<string[]> {
 	return repos;
 }
 
-export function repoRoutes(roots: RepoRoot[]): Router {
+// `canStartSessions` tells the client whether to offer to start a session in a
+// repo: a session command is set and writes are allowed.
+export function repoRoutes(
+	roots: RepoRoot[],
+	canStartSessions = false,
+): Router {
 	const router = Router();
 
 	// GET /api/repos
@@ -45,7 +50,7 @@ export function repoRoutes(roots: RepoRoot[]): Router {
 
 		const repos = perRoot.flat();
 		repos.sort((a, b) => a.name.localeCompare(b.name));
-		res.json({ repos });
+		res.json({ repos, canStartSessions });
 	});
 
 	return router;

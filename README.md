@@ -59,6 +59,16 @@ The browser's history has one entry, which is replaced to show where the active 
 
 The open tabs, the active one and where each is are kept in `localStorage`, so an installed app, which starts at the app's start URL, comes back to the tab left active, at the file left open; each other tab goes to its file as it is first shown. If it was left on the dashboard, it comes back there, with the tabs still open. A page loaded at another URL, such as one typed in or left by an older version, moves the active tab there.
 
+### Starting sessions
+
+Rift can start an agent session, such as Claude Code's, in a repo on the server machine. `RIFT_SESSION_COMMAND` sets the program to run, and its arguments, as a JSON array of strings; Rift runs it without a shell, with every `{path}` in an argument replaced by the repo's path. While it is set and writes are allowed, each repo card on the dashboard has a button that runs it, and shows when it has finished. If it fails, Rift shows what it wrote to standard error. A command should start the session and exit, since Rift gives up on it after 30 seconds.
+
+On Windows, `scripts/start-claude-session.ps1` opens a Windows Terminal window on the desktop of the user Rift runs as, in the repo, running `claude --remote-control`. The session is an ordinary interactive one: it is that window, and it appears in the Claude apps for Remote Control. A service can't open windows on a desktop itself, so the script registers a one-off scheduled task that runs in the user's signed-in session, then deletes it. It refuses a folder Claude Code has not been run in yet, whose trust prompt would wait on the desktop out of reach of Remote Control, and it fails when the user is not signed in.
+
+```powershell
+$env:RIFT_SESSION_COMMAND = '["pwsh", "-NoProfile", "-File", "<rift>/scripts/start-claude-session.ps1", "-Path", "{path}"]'
+```
+
 ### Serving other devices
 
 `bun run prod` builds the app and starts the server. Other devices reach it through `tailscale serve`, which forwards from localhost:

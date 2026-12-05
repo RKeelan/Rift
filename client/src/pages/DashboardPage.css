@@ -117,7 +117,47 @@
 	gap: 1rem;
 }
 
+.session-card-row {
+	display: flex;
+	gap: 0.5rem;
+}
+
+.session-start {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	width: 56px;
+	min-height: 48px;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	border-radius: 8px;
+	color: var(--color-primary);
+	cursor: pointer;
+}
+
+.session-start:hover:not(:disabled) {
+	border-color: var(--color-primary);
+}
+
+.session-start:disabled {
+	cursor: default;
+	color: var(--color-text-secondary);
+}
+
+.session-start-spinner {
+	animation: session-start-spin 1s linear infinite;
+}
+
+@keyframes session-start-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
 .session-card {
+	flex: 1;
+	min-width: 0;
 	background: var(--color-surface);
 	border: 1px solid var(--color-border);
 	border-radius: 8px;

@@ -27,6 +27,11 @@ const server = app.listen(config.port, host, () => {
 			? "Writes: allowed"
 			: "Writes: refused; set RIFT_ALLOW_WRITES=1 to allow them",
 	);
+	console.log(
+		config.sessionCommand
+			? `Session command: ${JSON.stringify(config.sessionCommand)}`
+			: "Session command: none; set RIFT_SESSION_COMMAND to start sessions",
+	);
 });
 
 let shuttingDown = false;
