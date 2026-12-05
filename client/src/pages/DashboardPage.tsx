@@ -1,11 +1,18 @@
-import { ChevronDown, ChevronRight, FolderGit2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+	Check,
+	ChevronDown,
+	ChevronRight,
+	FolderGit2,
+	LoaderCircle,
+	SquareTerminal,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	LoadFailure,
 	type LoadFailureReason,
 } from "../components/LoadFailure.tsx";
-import { useApi } from "../hooks/useApi.ts";
 import { useSession } from "../contexts/SessionContext.tsx";
+import { useApi } from "../hooks/useApi.ts";
 import { splitRootLabel } from "../repoName.ts";
 import { readStringArray, writeStringArray } from "../storage.ts";
 import "./DashboardPage.css";
@@ -22,6 +29,71 @@ interface RepoGroup {
 
 const COLLAPSED_ROOTS_KEY = "rift:collapsed-roots";
 const RECENTS_SHOWN = 5;
+// How long the button shows that a session started.
+const STARTED_SHOWN_MS = 3000;
+
+type StartState = "idle" | "starting" | "started";
+
+/**
+ * Starts a session in a repo through the server's session command. It shows
+ * that the session is starting, then that it started, and a failure goes to
+ * the error banner.
+ */
+function StartSessionButton({
+	repoName,
+	title,
+}: {
+	repoName: string;
+	title: string;
+}) {
+	const { request } = useApi();
+	const [state, setState] = useState<StartState>("idle");
+	const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(
+		() => () => {
+			if (resetTimer.current) clearTimeout(resetTimer.current);
+		},
+		[],
+	);
+
+	const start = useCallback(async () => {
+		if (resetTimer.current) clearTimeout(resetTimer.current);
+		setState("starting");
+		const result = await request<{ started: boolean }>("/api/sessions", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ repo: repoName }),
+		});
+		if (!result) {
+			setState("idle");
+			return;
+		}
+		setState("started");
+		resetTimer.current = setTimeout(() => setState("idle"), STARTED_SHOWN_MS);
+	}, [request, repoName]);
+
+	const label =
+		state === "started"
+			? `Session started in ${title}`
+			: `Start Claude session in ${title}`;
+	return (
+		<button
+			type="button"
+			className="session-start"
+			onClick={start}
+			disabled={state === "starting"}
+			aria-label={label}
+			title={label}
+		>
+			{state === "starting" && (
+				<LoaderCircle size={22} className="session-start-spinner" />
+			)}
+			{state === "started" && <Check size={22} />}
+			{state === "idle" && <SquareTerminal size={22} />}
+		</button>
+	);
+}
 
 function groupByRoot(repos: RepoEntry[]): RepoGroup[] {
 	const groups = new Map<string, RepoEntry[]>();
@@ -43,24 +115,31 @@ function RepoCard({
 	repo,
 	title,
 	onSelect,
+	canStartSession,
 }: {
 	repo: RepoEntry;
 	title: string;
 	onSelect: (repoName: string) => void;
+	canStartSession: boolean;
 }) {
 	return (
-		<button
-			type="button"
-			className="session-card"
-			onClick={() => onSelect(repo.name)}
-			aria-label={`Open repository ${repo.name}`}
-		>
-			<div className="session-card-header">
-				<FolderGit2 size={18} className="session-card-icon" />
-				<h3 className="session-card-repo">{title}</h3>
-			</div>
-			<p className="session-card-path">{repo.path}</p>
-		</button>
+		<div className="session-card-row">
+			<button
+				type="button"
+				className="session-card"
+				onClick={() => onSelect(repo.name)}
+				aria-label={`Open repository ${repo.name}`}
+			>
+				<div className="session-card-header">
+					<FolderGit2 size={18} className="session-card-icon" />
+					<h3 className="session-card-repo">{title}</h3>
+				</div>
+				<p className="session-card-path">{repo.path}</p>
+			</button>
+			{canStartSession && (
+				<StartSessionButton repoName={repo.name} title={title} />
+			)}
+		</div>
 	);
 }
 
@@ -73,6 +152,7 @@ export function DashboardPage() {
 	const { request } = useApi();
 	const { selectRepo, recentRepos } = useSession();
 	const [repos, setRepos] = useState<RepoEntry[]>([]);
+	const [canStartSessions, setCanStartSessions] = useState(false);
 	const [loading, setLoading] = useState(true);
 	const [failure, setFailure] = useState<LoadFailureReason | null>(null);
 	const [collapsedRoots, setCollapsedRoots] = useState<string[]>(() =>
@@ -87,13 +167,17 @@ export function DashboardPage() {
 		// answer, as when the device has dropped off the tailnet, says so in
 		// place of the list.
 		let failed: LoadFailureReason = "refused";
-		const data = await request<{ repos: RepoEntry[] }>("/api/repos", {
+		const data = await request<{
+			repos: RepoEntry[];
+			canStartSessions?: boolean;
+		}>("/api/repos", {
 			onUnreachable: (reason) => {
 				failed = reason;
 			},
 		});
 		if (data) {
 			setRepos(data.repos);
+			setCanStartSessions(data.canStartSessions === true);
 		} else {
 			setFailure(failed);
 		}
@@ -165,6 +249,7 @@ export function DashboardPage() {
 									repo={repo}
 									title={repo.name}
 									onSelect={selectRepo}
+									canStartSession={canStartSessions}
 								/>
 							))}
 						</div>
@@ -210,6 +295,7 @@ export function DashboardPage() {
 												repo={repo}
 												title={splitRootLabel(repo.name).repo}
 												onSelect={selectRepo}
+												canStartSession={canStartSessions}
 											/>
 										))}
 									</div>

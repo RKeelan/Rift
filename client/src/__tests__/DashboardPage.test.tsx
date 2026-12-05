@@ -344,3 +344,76 @@ describe("DashboardPage", () => {
 		});
 	});
 });
+
+describe("DashboardPage session button", () => {
+	const repo = { name: "Src/alpha", path: "/src/alpha" };
+
+	function mockServer(
+		canStartSessions: boolean,
+		session: () => Response = () =>
+			new Response(JSON.stringify({ started: true }), { status: 200 }),
+	) {
+		const calls: { url: string; body?: string }[] = [];
+		globalThis.fetch = mock((url: string, init?: RequestInit) => {
+			calls.push({ url, body: init?.body as string | undefined });
+			if (url.endsWith("/api/sessions")) return Promise.resolve(session());
+			return Promise.resolve(
+				new Response(JSON.stringify({ repos: [repo], canStartSessions }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		}) as unknown as typeof fetch;
+		return calls;
+	}
+
+	test("is left out when the server can't start sessions", async () => {
+		mockServer(false);
+		renderDashboard();
+		await waitFor(() => {
+			expect(screen.getByText("alpha")).not.toBeNull();
+		});
+		expect(
+			screen.queryByRole("button", { name: "Start Claude session in alpha" }),
+		).toBeNull();
+	});
+
+	test("starts a session in its repo and says so", async () => {
+		const calls = mockServer(true);
+		renderDashboard();
+		const button = await screen.findByRole("button", {
+			name: "Start Claude session in alpha",
+		});
+		fireEvent.click(button);
+		await screen.findByRole("button", { name: "Session started in alpha" });
+		const post = calls.find((call) => call.url.endsWith("/api/sessions"));
+		expect(JSON.parse(post?.body ?? "{}")).toEqual({ repo: "Src/alpha" });
+		expect(screen.getByTestId("location").textContent).toBe("/");
+	});
+
+	test("shows the server's reason when a session fails to start", async () => {
+		mockServer(
+			true,
+			() =>
+				new Response(
+					JSON.stringify({
+						error: {
+							code: "SESSION_FAILED",
+							message: "Windows Terminal is not installed.",
+						},
+					}),
+					{ status: 500 },
+				),
+		);
+		renderDashboard();
+		fireEvent.click(
+			await screen.findByRole("button", {
+				name: "Start Claude session in alpha",
+			}),
+		);
+		await screen.findByText("Windows Terminal is not installed.");
+		expect(
+			screen.getByRole("button", { name: "Start Claude session in alpha" }),
+		).not.toBeNull();
+	});
+});
