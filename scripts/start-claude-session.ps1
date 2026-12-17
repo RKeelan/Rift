@@ -25,13 +25,17 @@ The folder to start the session in.
 .PARAMETER Name
 The session's name in the Claude apps. Defaults to the folder's name.
 
+.PARAMETER Title
+The title of the Windows Terminal tab. Defaults to the session's name.
+
 .EXAMPLE
-pwsh -NoProfile -File scripts\start-claude-session.ps1 -Path C:\src\example
+pwsh -NoProfile -File scripts\start-claude-session.ps1 -Path C:\src\example -Title "Claude - example"
 #>
 param(
 	[Parameter(Mandatory)]
 	[string]$Path,
-	[string]$Name
+	[string]$Name,
+	[string]$Title
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +47,7 @@ function Stop-WithMessage([string]$Message) {
 
 $Path = (Resolve-Path -LiteralPath $Path).ProviderPath
 if (-not $Name) { $Name = Split-Path -Leaf $Path }
+if (-not $Title) { $Title = $Name }
 
 # Claude Code records trust in ~/.claude.json, keyed by folder with forward
 # slashes, and a trusted folder covers the folders beneath it.
@@ -72,10 +77,13 @@ if (-not (Test-Path -LiteralPath $terminal)) {
 	Stop-WithMessage 'Windows Terminal is not installed.'
 }
 
-# A semicolon separates Windows Terminal commands, so one in the name is escaped.
+# A semicolon separates Windows Terminal commands, so one in the name or the
+# title is escaped. Claude Code sets the terminal's title as it runs, so the
+# tab is told to ignore it and keep the one given here.
 $sessionName = $Name -replace ';', '\;'
+$tabTitle = $Title -replace ';', '\;'
 $action = New-ScheduledTaskAction -Execute $terminal `
-	-Argument "-d `"$Path`" claude --remote-control `"$sessionName`""
+	-Argument "-d `"$Path`" --title `"$tabTitle`" --suppressApplicationTitle claude --remote-control `"$sessionName`""
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
 $taskName = "Start session $([guid]::NewGuid())"
 $taskPath = '\Rift\'

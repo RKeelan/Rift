@@ -61,12 +61,13 @@ The open tabs, the active one and where each is are kept in `localStorage`, so a
 
 ### Starting sessions
 
-Rift can start an agent session, such as Claude Code's, in a repo on the server machine. `RIFT_SESSION_COMMAND` sets the program to run, and its arguments, as a JSON array of strings; Rift runs it without a shell, with every `{path}` in an argument replaced by the repo's path. While it is set and writes are allowed, each repo card on the dashboard has a button that runs it, and shows when it has finished. If it fails, Rift shows what it wrote to standard error. A command should start the session and exit, since Rift gives up on it after 30 seconds.
+Rift can start an agent session, such as Claude Code's, in a repo on the server machine. `RIFT_SESSION_COMMAND` sets the program to run, and its arguments, as a JSON array of strings; Rift runs it without a shell, with every `{path}` in an argument replaced by the repo's path and every `{label}` by the session's label. While it is set and writes are allowed, each repo card on the dashboard has a button that runs it, and shows when it has finished. `RIFT_SESSION_LABEL` sets the button's label, in which `{name}` stands for the repo's folder name; it defaults to `Start session in {name}`. If it fails, Rift shows what it wrote to standard error. A command should start the session and exit, since Rift gives up on it after 30 seconds.
 
-On Windows, `scripts/start-claude-session.ps1` opens a Windows Terminal window on the desktop of the user Rift runs as, in the repo, running `claude --remote-control`. The session is an ordinary interactive one: it is that window, and it appears in the Claude apps for Remote Control. A service can't open windows on a desktop itself, so the script registers a one-off scheduled task that runs in the user's signed-in session, then deletes it. It refuses a folder Claude Code has not been run in yet, whose trust prompt would wait on the desktop out of reach of Remote Control, and it fails when the user is not signed in.
+On Windows, `scripts/start-claude-session.ps1` opens a Windows Terminal window on the desktop of the user Rift runs as, in the repo, running `claude --remote-control`, with its tab titled by `-Title`. The session is an ordinary interactive one: it is that window, and it appears in the Claude apps for Remote Control. A service can't open windows on a desktop itself, so the script registers a one-off scheduled task that runs in the user's signed-in session, then deletes it. It refuses a folder Claude Code has not been run in yet, whose trust prompt would wait on the desktop out of reach of Remote Control, and it fails when the user is not signed in.
 
 ```powershell
-$env:RIFT_SESSION_COMMAND = '["pwsh", "-NoProfile", "-File", "<rift>/scripts/start-claude-session.ps1", "-Path", "{path}"]'
+$env:RIFT_SESSION_COMMAND = '["pwsh", "-NoProfile", "-File", "<rift>/scripts/start-claude-session.ps1", "-Path", "{path}", "-Title", "{label}"]'
+$env:RIFT_SESSION_LABEL = 'Claude - {name}'
 ```
 
 ### Serving other devices

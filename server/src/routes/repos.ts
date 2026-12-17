@@ -27,11 +27,12 @@ async function scanForRepos(root: string): Promise<string[]> {
 	return repos;
 }
 
-// `canStartSessions` tells the client whether to offer to start a session in a
-// repo: a session command is set and writes are allowed.
+// `sessionLabel` is the label template of the button that starts a session in
+// a repo, or null when the client should not offer one: no session command is
+// set, or writes are refused.
 export function repoRoutes(
 	roots: RepoRoot[],
-	canStartSessions = false,
+	sessionLabel: string | null = null,
 ): Router {
 	const router = Router();
 
@@ -50,7 +51,11 @@ export function repoRoutes(
 
 		const repos = perRoot.flat();
 		repos.sort((a, b) => a.name.localeCompare(b.name));
-		res.json({ repos, canStartSessions });
+		res.json({
+			repos,
+			canStartSessions: sessionLabel !== null,
+			...(sessionLabel !== null && { sessionLabel }),
+		});
 	});
 
 	return router;

@@ -7,6 +7,7 @@ import {
 	SquareTerminal,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_SESSION_LABEL, fillSessionLabel } from "shared";
 import {
 	LoadFailure,
 	type LoadFailureReason,
@@ -42,9 +43,11 @@ type StartState = "idle" | "starting" | "started";
 function StartSessionButton({
 	repoName,
 	title,
+	labelTemplate,
 }: {
 	repoName: string;
 	title: string;
+	labelTemplate: string;
 }) {
 	const { request } = useApi();
 	const [state, setState] = useState<StartState>("idle");
@@ -76,7 +79,7 @@ function StartSessionButton({
 	const label =
 		state === "started"
 			? `Session started in ${title}`
-			: `Start Claude session in ${title}`;
+			: fillSessionLabel(labelTemplate, splitRootLabel(repoName).repo);
 	return (
 		<button
 			type="button"
@@ -115,12 +118,12 @@ function RepoCard({
 	repo,
 	title,
 	onSelect,
-	canStartSession,
+	sessionLabel,
 }: {
 	repo: RepoEntry;
 	title: string;
 	onSelect: (repoName: string) => void;
-	canStartSession: boolean;
+	sessionLabel: string | null;
 }) {
 	return (
 		<div className="session-card-row">
@@ -136,8 +139,12 @@ function RepoCard({
 				</div>
 				<p className="session-card-path">{repo.path}</p>
 			</button>
-			{canStartSession && (
-				<StartSessionButton repoName={repo.name} title={title} />
+			{sessionLabel !== null && (
+				<StartSessionButton
+					repoName={repo.name}
+					title={title}
+					labelTemplate={sessionLabel}
+				/>
 			)}
 		</div>
 	);
@@ -152,7 +159,9 @@ export function DashboardPage() {
 	const { request } = useApi();
 	const { selectRepo, recentRepos } = useSession();
 	const [repos, setRepos] = useState<RepoEntry[]>([]);
-	const [canStartSessions, setCanStartSessions] = useState(false);
+	// The label template of the button that starts a session in a repo, or
+	// null when the server can't start sessions.
+	const [sessionLabel, setSessionLabel] = useState<string | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [failure, setFailure] = useState<LoadFailureReason | null>(null);
 	const [collapsedRoots, setCollapsedRoots] = useState<string[]>(() =>
@@ -170,6 +179,7 @@ export function DashboardPage() {
 		const data = await request<{
 			repos: RepoEntry[];
 			canStartSessions?: boolean;
+			sessionLabel?: string;
 		}>("/api/repos", {
 			onUnreachable: (reason) => {
 				failed = reason;
@@ -177,7 +187,11 @@ export function DashboardPage() {
 		});
 		if (data) {
 			setRepos(data.repos);
-			setCanStartSessions(data.canStartSessions === true);
+			setSessionLabel(
+				data.canStartSessions === true
+					? (data.sessionLabel ?? DEFAULT_SESSION_LABEL)
+					: null,
+			);
 		} else {
 			setFailure(failed);
 		}
@@ -249,7 +263,7 @@ export function DashboardPage() {
 									repo={repo}
 									title={repo.name}
 									onSelect={selectRepo}
-									canStartSession={canStartSessions}
+									sessionLabel={sessionLabel}
 								/>
 							))}
 						</div>
@@ -295,7 +309,7 @@ export function DashboardPage() {
 												repo={repo}
 												title={splitRootLabel(repo.name).repo}
 												onSelect={selectRepo}
-												canStartSession={canStartSessions}
+												sessionLabel={sessionLabel}
 											/>
 										))}
 									</div>
