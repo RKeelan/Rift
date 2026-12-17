@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
+import path from "node:path";
 import { Router } from "express";
+import { DEFAULT_SESSION_LABEL, fillSessionLabel } from "shared";
 import { failureRefusal } from "../failure.js";
 import { type RepoRoot, resolveRepoInRoots } from "../pathUtils.js";
 
@@ -10,10 +12,23 @@ const LAUNCH_TIMEOUT_MS = 30_000;
 /** The placeholder in a session command that stands for the repo's path. */
 export const PATH_PLACEHOLDER = "{path}";
 
+/** The placeholder in a session command that stands for the session's label. */
+export const LABEL_PLACEHOLDER = "{label}";
+
+/**
+ * Reads `RIFT_SESSION_LABEL`: the label of the button that starts a session,
+ * in which `{name}` stands for the repo's folder name. Unset or blank, it is
+ * the default label.
+ */
+export function parseSessionLabel(value: string | undefined): string {
+	const label = value?.trim();
+	return label ? label : DEFAULT_SESSION_LABEL;
+}
+
 /**
  * Reads `RIFT_SESSION_COMMAND`: a JSON array of strings, the program and its
  * arguments, run without a shell. Every `{path}` in an argument is replaced by
- * the repository's path. Unset or empty, starting sessions is turned off. A
+ * the repository's path, and every `{label}` by the session's label. Unset or empty, starting sessions is turned off. A
  * value that is not such an array is refused rather than guessed at.
  */
 export function parseSessionCommand(
@@ -42,9 +57,15 @@ export function parseSessionCommand(
 	return parsed;
 }
 
-function runLauncher(command: string[], repoPath: string): Promise<void> {
+function runLauncher(
+	command: string[],
+	repoPath: string,
+	label: string,
+): Promise<void> {
 	const [program, ...args] = command.map((part) =>
-		part.replaceAll(PATH_PLACEHOLDER, repoPath),
+		part
+			.replaceAll(PATH_PLACEHOLDER, repoPath)
+			.replaceAll(LABEL_PLACEHOLDER, label),
 	);
 	return new Promise((resolve, reject) => {
 		execFile(
@@ -66,6 +87,7 @@ function runLauncher(command: string[], repoPath: string): Promise<void> {
 export function sessionRoutes(
 	roots: RepoRoot[],
 	command: string[] | null,
+	labelTemplate: string = DEFAULT_SESSION_LABEL,
 ): Router {
 	const router = Router();
 
@@ -99,7 +121,8 @@ export function sessionRoutes(
 			return;
 		}
 		try {
-			await runLauncher(command, result.path);
+			const label = fillSessionLabel(labelTemplate, path.basename(result.path));
+			await runLauncher(command, result.path, label);
 		} catch (err) {
 			const refusal = await failureRefusal(
 				"SESSION_FAILED",

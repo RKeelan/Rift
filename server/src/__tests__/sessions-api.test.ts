@@ -4,16 +4,17 @@ import os from "node:os";
 import path from "node:path";
 import supertest from "supertest";
 import { type AppConfig, createApp } from "../app.js";
-import { parseSessionCommand } from "../routes/sessions.js";
+import { parseSessionCommand, parseSessionLabel } from "../routes/sessions.js";
 
-// A launcher that records the path it was given, or fails with a message.
+// A launcher that records the arguments after its output file, one a line,
+// or fails with a message.
 const LAUNCHER = `
-const [mode, out, repo] = process.argv.slice(2);
+const [mode, out, ...rest] = process.argv.slice(2);
 if (mode === "fail") {
 	process.stderr.write("Claude Code has not been trusted in this folder");
 	process.exit(1);
 }
-require("node:fs").writeFileSync(out, repo);
+require("node:fs").writeFileSync(out, rest.join("\\n"));
 `;
 
 describe("POST /api/sessions", () => {
@@ -58,6 +59,28 @@ describe("POST /api/sessions", () => {
 		expect(res.status).toBe(200);
 		expect(res.body).toEqual({ started: true });
 		expect(await fs.readFile(outFile, "utf8")).toBe(path.join(root, "alpha"));
+	});
+
+	test("passes the label filled with the repo's folder name", async () => {
+		const app = makeApp({
+			sessionCommand: [...command("ok"), "{label}"],
+			sessionLabel: "Claude - {name}",
+		});
+		const res = await supertest(app)
+			.post("/api/sessions")
+			.send({ repo: "root/alpha" });
+		expect(res.status).toBe(200);
+		expect(await fs.readFile(outFile, "utf8")).toBe(
+			`${path.join(root, "alpha")}\nClaude - alpha`,
+		);
+	});
+
+	test("passes the default label when none is set", async () => {
+		const app = makeApp({ sessionCommand: [...command("ok"), "{label}"] });
+		await supertest(app).post("/api/sessions").send({ repo: "root/alpha" });
+		expect(await fs.readFile(outFile, "utf8")).toBe(
+			`${path.join(root, "alpha")}\nStart session in alpha`,
+		);
 	});
 
 	test("passes on what a failing launcher said", async () => {
@@ -117,6 +140,20 @@ describe("POST /api/sessions", () => {
 		).get("/api/repos");
 		expect(readOnly.body.canStartSessions).toBe(false);
 	});
+
+	test("the repo list gives the label template while sessions can start", async () => {
+		const on = await supertest(
+			makeApp({
+				sessionCommand: command("ok"),
+				sessionLabel: "Claude - {name}",
+			}),
+		).get("/api/repos");
+		expect(on.body.sessionLabel).toBe("Claude - {name}");
+		const off = await supertest(
+			makeApp({ sessionLabel: "Claude - {name}" }),
+		).get("/api/repos");
+		expect(off.body.sessionLabel).toBeUndefined();
+	});
 });
 
 describe("parseSessionCommand", () => {
@@ -138,5 +175,16 @@ describe("parseSessionCommand", () => {
 		expect(() => parseSessionCommand("[]")).toThrow();
 		expect(() => parseSessionCommand('["pwsh", 1]')).toThrow();
 		expect(() => parseSessionCommand('{"a": "b"}')).toThrow();
+	});
+});
+
+describe("parseSessionLabel", () => {
+	test("is the default when unset or blank", () => {
+		expect(parseSessionLabel(undefined)).toBe("Start session in {name}");
+		expect(parseSessionLabel("  ")).toBe("Start session in {name}");
+	});
+
+	test("keeps the template as given", () => {
+		expect(parseSessionLabel("Claude - {name}")).toBe("Claude - {name}");
 	});
 });

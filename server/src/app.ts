@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import express from "express";
-import { SECURITY_HEADERS } from "shared";
+import { DEFAULT_SESSION_LABEL, SECURITY_HEADERS } from "shared";
 import {
 	crossOriginGate,
 	identityGate,
@@ -15,7 +15,11 @@ import { type RepoRoot, resolveRepoInRoots } from "./pathUtils.js";
 import { fileRoutes } from "./routes/files.js";
 import { gitRoutes } from "./routes/git.js";
 import { repoRoutes } from "./routes/repos.js";
-import { parseSessionCommand, sessionRoutes } from "./routes/sessions.js";
+import {
+	parseSessionCommand,
+	parseSessionLabel,
+	sessionRoutes,
+} from "./routes/sessions.js";
 import { countGitTime, type GitTime } from "./runGit.js";
 import { MAX_FILE_SIZE } from "./textFile.js";
 
@@ -34,6 +38,9 @@ export interface AppConfig {
 	// The program and arguments that start a session in a repo, with `{path}`
 	// standing for the repo's path. Left out or null, starting sessions is off.
 	sessionCommand?: string[] | null;
+	// The label of the button that starts a session, with `{name}` standing for
+	// the repo's folder name. Left out, it is the default label.
+	sessionLabel?: string;
 }
 
 function looksLikeWindowsPath(input: string): boolean {
@@ -230,6 +237,7 @@ export function getConfig(): AppConfig {
 		allowedHosts: parseAllowedHosts(process.env.RIFT_ALLOWED_HOSTS),
 		allowWrites: parseAllowWrites(process.env.RIFT_ALLOW_WRITES),
 		sessionCommand: parseSessionCommand(process.env.RIFT_SESSION_COMMAND),
+		sessionLabel: parseSessionLabel(process.env.RIFT_SESSION_LABEL),
 	};
 }
 
@@ -335,11 +343,18 @@ export function createApp(config: AppConfig): express.Express {
 	router.use("/api/files", fileRoutes(config.roots));
 	router.use("/api/git", gitRoutes(config.roots));
 	const sessionCommand = config.sessionCommand ?? null;
+	const sessionLabel = config.sessionLabel ?? DEFAULT_SESSION_LABEL;
 	router.use(
 		"/api/repos",
-		repoRoutes(config.roots, sessionCommand !== null && config.allowWrites),
+		repoRoutes(
+			config.roots,
+			sessionCommand !== null && config.allowWrites ? sessionLabel : null,
+		),
 	);
-	router.use("/api/sessions", sessionRoutes(config.roots, sessionCommand));
+	router.use(
+		"/api/sessions",
+		sessionRoutes(config.roots, sessionCommand, sessionLabel),
+	);
 
 	// Production: serve static files from client/dist
 	const clientDist = path.resolve(

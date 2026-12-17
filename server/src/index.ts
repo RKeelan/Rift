@@ -32,6 +32,9 @@ const server = app.listen(config.port, host, () => {
 			? `Session command: ${JSON.stringify(config.sessionCommand)}`
 			: "Session command: none; set RIFT_SESSION_COMMAND to start sessions",
 	);
+	if (config.sessionCommand) {
+		console.log(`Session label: ${config.sessionLabel}`);
+	}
 });
 
 let shuttingDown = false;
