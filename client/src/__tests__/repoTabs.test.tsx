@@ -181,8 +181,7 @@ function Probe() {
 
 function renderApp(
 	initialEntries: (
-		| string
-		| { pathname: string; search?: string; state?: unknown }
+		string | { pathname: string; search?: string; state?: unknown }
 	)[] = ["/files"],
 ) {
 	return render(

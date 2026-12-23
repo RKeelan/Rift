@@ -162,6 +162,6 @@ bun run prod
 bun check            # type check every workspace
 bun run build        # type check, then build the server and client
 bun run test         # run the server's tests, then the client's
-bun run lint         # lint with Biome
-bun run format:check # check formatting with Biome
+bun lint             # lint (add --fix to fix problems)
+bun fmt              # format (add --check to only check)
 ```

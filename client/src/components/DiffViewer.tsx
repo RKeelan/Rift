@@ -37,7 +37,7 @@ export function DiffViewer({ diff }: DiffViewerProps) {
 		<pre className="diff-viewer">
 			<span className="diff-viewer-lines">
 				{lines.map((line, i) => (
-					// biome-ignore lint/suspicious/noArrayIndexKey: diff lines are static and never reordered
+					// eslint-disable-next-line react/no-array-index-key -- diff lines are static and never reordered
 					<span key={`${i}`} className={classes[i]}>
 						{line}
 						{"\n"}

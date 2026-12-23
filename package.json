@@ -8,9 +8,7 @@
     "prod": "bun run build && bun server/dist/index.js",
     "tailscale": "tailscale serve --bg --set-path=/rift 13000",
     "build": "bun check && bun run --filter server build && bun run --filter client build",
-    "lint": "biome lint .",
     "lint:pkg": "npmPkgJsonLint . shared server client",
-    "format:check": "biome format .",
     "test": "bun test --cwd server && bun test --cwd client"
   },
   "overrides": {
@@ -19,7 +17,6 @@
     "@codemirror/language": "6.12.4"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.15",
     "npm-package-json-lint": "11.0.0",
     "typescript": "7.0.2"
   }

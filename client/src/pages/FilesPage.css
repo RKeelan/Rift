@@ -382,7 +382,7 @@
 /* A side whose text itself got no answer says so in place of the text, and
    its Try again reads the changes too, so it says nothing more over them. */
 .changes-editor-view:has(.text-file-editor > .load-failure)
-> .changes-context-failure {
+	> .changes-context-failure {
 	display: none;
 }
 

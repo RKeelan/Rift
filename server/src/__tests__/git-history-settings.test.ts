@@ -127,6 +127,7 @@ describe("History under the user's settings", () => {
 		} catch (err) {
 			throw new Error(
 				`These tests sign a commit with a key from OpenSSH's ssh-keygen, which has to be on the PATH: ${err instanceof Error ? err.message : err}`,
+				{ cause: err },
 			);
 		}
 		git("config", "gpg.format", "ssh");

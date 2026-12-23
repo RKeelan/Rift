@@ -13,7 +13,7 @@ Read `README.md` first for the product overview, environment behaviour, and the 
 - Put a rule that the server and the client must both follow, such as which line a deleted line is staged with, in the `shared` workspace rather than writing it twice. Its package exports its TypeScript source, which Bun and Vite load directly, so it has no build step. The server's `dev` script starts `bun --watch` from the repository root because Bun watches only files under its working directory, and a change to `shared` has to restart the server.
 - Validate API changes with tests, and UI changes in the real client on Android (see Testing on Android).
 - Hold every change to the speed requirements, and measure one that could slow an interaction (see Speed requirements).
-- Run `bun run lint`, `bun run format:check`, `bun check`, and `bun run test` before handing work off.
+- Run `bun lint`, `bun fmt --check`, `bun check`, and `bun run test` before handing work off.
 - The repository tracks bugs and planned work as GitHub issues. Open an issue for a bug or follow-up found during a task, such as a review's out-of-scope finding, rather than leaving it in a note.
 
 ## Public repository

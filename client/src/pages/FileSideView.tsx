@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LoadFailure } from "../components/LoadFailure.tsx";
 import {
 	type ChangedFile,
 	type DiffAnswer,
@@ -9,7 +10,6 @@ import {
 	type SavedContext,
 	TextFileEditor,
 } from "../components/TextFileEditor.tsx";
-import { LoadFailure } from "../components/LoadFailure.tsx";
 import {
 	NoAnswerError,
 	type NoAnswerReason,
@@ -17,11 +17,7 @@ import {
 } from "../serverFetch.ts";
 
 export type FileStatus =
-	| "added"
-	| "modified"
-	| "deleted"
-	| "renamed"
-	| "untracked";
+	"added" | "modified" | "deleted" | "renamed" | "untracked";
 
 /**
  * The file's context a stage or unstage answered with, and the tokens it
@@ -52,11 +48,7 @@ export interface SavedDiff {
 
 /** A part of a file that opening it reads, as the open request names it. */
 export type OpenPart =
-	| "file"
-	| "unstagedDiff"
-	| "stagedDiff"
-	| "index"
-	| "head";
+	"file" | "unstagedDiff" | "stagedDiff" | "index" | "head";
 
 /**
  * What the open request answers with: each part it asked for, as the

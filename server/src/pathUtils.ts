@@ -87,8 +87,7 @@ export async function resolveSafePath(
 }
 
 export type RepoResult =
-	| { ok: true; path: string }
-	| { ok: false; reason: "forbidden" | "not_found" };
+	{ ok: true; path: string } | { ok: false; reason: "forbidden" | "not_found" };
 
 export interface RepoRoot {
 	label: string;

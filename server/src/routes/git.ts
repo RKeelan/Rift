@@ -6,15 +6,15 @@ import { Router } from "express";
 import { deletionStagingLine } from "shared";
 import { failureRefusal } from "../failure.js";
 import { gitLog, gitStatus, type StatusFile } from "../gitOutput.js";
+import { type LocatedRepo, locateRepo, repoRefusal } from "../gitRepo.js";
 import {
 	PATH_FORBIDDEN,
 	type RepoRoot,
 	resolveRepoInRoots,
 	resolveSafePath,
 } from "../pathUtils.js";
-import { type LocatedRepo, locateRepo, repoRefusal } from "../gitRepo.js";
 import { gitText, runGit } from "../runGit.js";
-import { type Refusal, readTextFile } from "../textFile.js";
+import { readTextFile, type Refusal } from "../textFile.js";
 
 const MAX_DIFF_SIZE = 1024 * 1024; // 1 MB
 // The limits /api/files/content puts on a file, which a base copy of one
@@ -595,8 +595,7 @@ class InexactDiffError extends Error {}
  * endpoint's refusal.
  */
 type DiffAnswer =
-	| { diff: string; truncated: boolean; exact?: boolean }
-	| Refusal;
+	{ diff: string; truncated: boolean; exact?: boolean } | Refusal;
 
 /**
  * The index's or HEAD's copy of a file, the text /api/git/base-content
@@ -1592,11 +1591,10 @@ export function gitRoutes(roots: RepoRoot[]): Router {
 		);
 		const [file, gitAnswers] = await Promise.all([
 			parts.has("file")
-				? readTextFile(resolved).then(
-						(info): FileAnswer =>
-							"error" in info
-								? info
-								: { content: info.content, mtimeMs: info.stat.mtimeMs },
+				? readTextFile(resolved).then((info): FileAnswer =>
+						"error" in info
+							? info
+							: { content: info.content, mtimeMs: info.stat.mtimeMs },
 					)
 				: undefined,
 			readOpenGitParts(

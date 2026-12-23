@@ -81,7 +81,6 @@ export function RepoStrip({
 	const tapsIgnored = () => performance.now() < tapsIgnoredUntilRef.current;
 	const addDisabled = active === null;
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new tab, or fewer, can move the active one
 	useLayoutEffect(() => {
 		const scroller = scrollerRef.current;
 		const tab = activeRef.current;
@@ -97,6 +96,7 @@ export function RepoStrip({
 		) {
 			scroller.scrollLeft = left + tab.offsetWidth - scroller.clientWidth;
 		}
+		// eslint-disable-next-line react-hooks/exhaustive-effect-dependencies -- a new tab, or fewer, can move the active one
 	}, [active, repos]);
 
 	return (

@@ -1,7 +1,7 @@
 import type { ClientRequest, IncomingMessage } from "node:http";
 import react from "@vitejs/plugin-react";
-import { VitePWA } from "vite-plugin-pwa";
 import { defineConfig } from "vite";
+import { VitePWA } from "vite-plugin-pwa";
 // Vite leaves a package imported by its config to Node, which cannot load the
 // shared workspace's source, so the header set is imported by path.
 import { SECURITY_HEADERS } from "../shared/src/securityHeaders.ts";
