@@ -5,8 +5,8 @@ import {
 	PULL_DRAG_RATE,
 	PULL_SLOP,
 	PULL_THRESHOLD,
-	type PullToRefresh,
 	pullArmed,
+	type PullToRefresh,
 	pullTravel,
 	SETTLE_MS,
 } from "../components/pullToRefresh.ts";

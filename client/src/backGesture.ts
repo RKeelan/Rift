@@ -41,7 +41,6 @@ export function useBackGesture(armed: boolean, onBack: () => void) {
 		onBackRef.current = onBack;
 	}, [onBack]);
 	const [gestures, setGestures] = useState(0);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: each gesture uses up its watcher
 	useLayoutEffect(() => {
 		if (!armed || !backGestureTaken()) return;
 		const watcher = new CloseWatcher();
@@ -52,6 +51,7 @@ export function useBackGesture(armed: boolean, onBack: () => void) {
 			});
 		};
 		return () => watcher.destroy();
+		// eslint-disable-next-line react-hooks/exhaustive-effect-dependencies -- each gesture uses up its watcher
 	}, [armed, gestures]);
 }
 

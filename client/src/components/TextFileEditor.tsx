@@ -6,8 +6,8 @@ import {
 } from "lucide-react";
 import {
 	type CSSProperties,
-	type SyntheticEvent,
 	startTransition,
+	type SyntheticEvent,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -16,6 +16,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
+import { useBackClaim } from "../backGesture.ts";
 import {
 	applyDiff,
 	type CharRange,
@@ -40,10 +41,9 @@ import {
 	serverFetch,
 } from "../serverFetch.ts";
 import { isChunkLoadError, reloadForStaleChunk } from "../staleChunk.ts";
+import { readString, writeString } from "../storage.ts";
 import { useErrorBanner } from "./ErrorBanner.tsx";
 import { LoadFailure } from "./LoadFailure.tsx";
-import { useBackClaim } from "../backGesture.ts";
-import { readString, writeString } from "../storage.ts";
 import { attachPullToRefresh, type PullToRefresh } from "./pullToRefresh.ts";
 import "./TextFileEditor.css";
 
@@ -400,7 +400,7 @@ function getLiveChangeDecorations(
 		return { lineHighlights, deletedChunks };
 	}
 
-	for (let index = 0; index < ops.length; ) {
+	for (let index = 0; index < ops.length;) {
 		const op = ops[index];
 		if (op.type === "equal") {
 			currentIndex += 1;
@@ -642,7 +642,7 @@ export function getLineChanges(
 	let offset = previousLines
 		.slice(0, prefixLength)
 		.reduce((total, line) => total + line.length, 0);
-	for (let index = 0; index < ops.length; ) {
+	for (let index = 0; index < ops.length;) {
 		if (ops[index].type === "equal") {
 			offset += ops[index].line.length;
 			index += 1;
@@ -830,9 +830,8 @@ function getLanguageLoader(filename: string): LanguageLoader | null {
 		case "md":
 		case "markdown":
 			return async () => {
-				const { insertNewlineContinueMarkupCommand, markdown } = await import(
-					"@codemirror/lang-markdown"
-				);
+				const { insertNewlineContinueMarkupCommand, markdown } =
+					await import("@codemirror/lang-markdown");
 				const { LanguageSupport } = await import("@codemirror/language");
 				const { Prec } = await import("@codemirror/state");
 				const { keymap } = await import("@codemirror/view");
@@ -883,9 +882,8 @@ function getLanguageLoader(filename: string): LanguageLoader | null {
 		case "bash":
 		case "zsh":
 			return async () => {
-				const { LanguageSupport, StreamLanguage } = await import(
-					"@codemirror/language"
-				);
+				const { LanguageSupport, StreamLanguage } =
+					await import("@codemirror/language");
 				const { shell } = await import("@codemirror/legacy-modes/mode/shell");
 				return new LanguageSupport(StreamLanguage.define(shell));
 			};
@@ -1521,7 +1519,7 @@ export function TextFileEditor({
 	// loading, whatever came of it: a diff, an inexact one that draws nothing,
 	// or none. The context the page goes on handing over while the refetch
 	// loads is the one before, not it.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new diff ends the wait, as the end of a load does
+	// A new diff ends the wait, as the end of a load does.
 	useEffect(() => {
 		if (!changeDiffLoading) setContextStale(false);
 	}, [changeDiff, changeDiffLoading]);
@@ -1690,7 +1688,7 @@ export function TextFileEditor({
 		pullRef.current?.finish();
 	});
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: a new reloadKey rereads the file
+	// A new reloadKey rereads the file, though the effect doesn't read it.
 	useEffect(() => {
 		let active = true;
 		const controller = new AbortController();
@@ -1870,9 +1868,8 @@ export function TextFileEditor({
 				drawSelection,
 				highlightActiveLine,
 			} = await import("@codemirror/view");
-			const { HighlightStyle, syntaxHighlighting } = await import(
-				"@codemirror/language"
-			);
+			const { HighlightStyle, syntaxHighlighting } =
+				await import("@codemirror/language");
 			const { history, historyKeymap, redo, redoDepth, undo, undoDepth } =
 				await import("@codemirror/commands");
 			const { tags: t } = await import("@lezer/highlight");
@@ -3816,6 +3813,7 @@ export function TextFileEditor({
 						<EllipsisVertical size={22} aria-hidden="true" />
 					</button>
 					{menuOpen && (
+						// eslint-disable-next-line jsx-a11y/interactive-supports-focus -- the menu's items take the focus
 						<div
 							className="text-file-editor-menu-list"
 							role="menu"

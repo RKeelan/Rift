@@ -1,6 +1,6 @@
 import {
-	type NoAnswerReason,
 	noAnswerHint,
+	type NoAnswerReason,
 	SERVER_UNREACHABLE_MESSAGE,
 } from "../serverFetch.ts";
 import "./LoadFailure.css";
@@ -32,6 +32,7 @@ export function LoadFailure({
 	return (
 		<div
 			className={`load-failure${compact ? " load-failure--compact" : ""}`}
+			// eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- output is for the result of a calculation
 			role="status"
 		>
 			<div className="load-failure-text">

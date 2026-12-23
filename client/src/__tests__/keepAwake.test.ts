@@ -35,10 +35,11 @@ function pings() {
 }
 
 // Advances time in ping-sized steps, answering each ping as it is sent.
-function run(ms: number) {
+async function run(ms: number) {
 	for (let t = 0; t < ms; t += PING_INTERVAL_MS) {
 		jest.advanceTimersByTime(PING_INTERVAL_MS);
 		for (const p of pending) if (p.ping) p.resolve();
+		await flush();
 	}
 }
 
@@ -93,20 +94,20 @@ describe("installKeepAwake", () => {
 	test("a long request stops pinging after one burst, until a touch", async () => {
 		install();
 		const request = fetch("/api/git/commit");
-		run(MAX_BURST_MS * 3);
+		await run(MAX_BURST_MS * 3);
 		expect(pings()).toBeLessThanOrEqual(MAX_BURST_MS / PING_INTERVAL_MS);
 		const capped = pings();
 		fetch("/api/files");
-		run(MAX_BURST_MS);
+		await run(MAX_BURST_MS);
 		expect(pings()).toBe(capped);
 		document.dispatchEvent(new Event("touchstart"));
-		run(PING_INTERVAL_MS);
+		await run(PING_INTERVAL_MS);
 		expect(pings()).toBe(capped + 2);
 		for (const p of pending) if (!p.ping) p.resolve();
 		await request;
 		await flush();
 		fetch("/api/files");
-		run(PING_INTERVAL_MS);
+		await run(PING_INTERVAL_MS);
 		expect(pings()).toBe(capped + 3);
 	});
 

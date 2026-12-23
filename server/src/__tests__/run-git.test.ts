@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { findGit, GitError, gitCommand, gitText, runGit } from "../runGit.js";
+import { findGit, gitCommand, GitError, gitText, runGit } from "../runGit.js";
 
 describe("runGit", () => {
 	let repoDir: string;

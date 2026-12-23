@@ -37,21 +37,21 @@ import {
 	serverFetch,
 } from "../serverFetch.ts";
 import { readString, writeString } from "../storage.ts";
+import { useEditorPreload } from "./editorPreload.ts";
 import {
 	type AnsweredContext,
 	asText,
-	type FileStatus,
 	FileSideView,
+	type FileStatus,
 	type FreshFile,
 	indexText,
 	type OpenAnswer,
 	type OpenedFile,
-	type OpenRequest,
 	openFile,
 	openParts,
+	type OpenRequest,
 	type SavedDiff,
 } from "./FileSideView.tsx";
-import { useEditorPreload } from "./editorPreload.ts";
 import { FileViewer, TreeEntry, useFileTree } from "./FileTree.tsx";
 import "./FilesPage.css";
 
@@ -364,7 +364,6 @@ export function FilesPage({
 	// A reread after a write without an answer, and its failure, belong to the
 	// file as it was open, so both end when the file closes. The file opened
 	// again reads its context afresh, as it does after any close.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: each open of a file is its own
 	useEffect(
 		() => () => {
 			rereadRef.current?.abort();
@@ -373,6 +372,7 @@ export function FilesPage({
 			setFreshFile(null);
 			fileOwedRef.current = false;
 		},
+		// eslint-disable-next-line react-hooks/exhaustive-effect-dependencies -- each open of a file is its own
 		[openKey, plainPath],
 	);
 
@@ -1411,10 +1411,12 @@ export function FilesPage({
 				<header className="changes-header">
 					<h1 className="changes-header-title">Files</h1>
 					{lastCommit !== null ? (
+						// eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- output is for the result of a calculation
 						<span className="changes-timestamp" role="status">
 							Committed {lastCommit}
 						</span>
 					) : listStale ? (
+						// eslint-disable-next-line jsx-a11y/prefer-tag-over-role -- output is for the result of a calculation
 						<span className="changes-timestamp" role="status">
 							{SERVER_UNREACHABLE_MESSAGE}
 						</span>

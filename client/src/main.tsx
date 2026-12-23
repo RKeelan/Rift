@@ -1,7 +1,7 @@
-import { registerSW } from "virtual:pwa-register";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
+import { registerSW } from "virtual:pwa-register";
 import { App } from "./App.tsx";
 import { pruneDrafts } from "./drafts.ts";
 import { installKeepAwake } from "./keepAwake.ts";

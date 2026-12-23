@@ -2,8 +2,8 @@ import { type EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
 	type BlockInfo,
 	type EditorView,
-	GutterMarker,
 	gutter,
+	GutterMarker,
 	lineNumbers,
 	type WidgetType,
 } from "@codemirror/view";

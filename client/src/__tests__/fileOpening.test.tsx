@@ -751,7 +751,7 @@ describe("opening a file", () => {
 				? "loading"
 				: side.querySelector(
 							".text-file-editor-surface:not(.text-file-editor-surface--waiting) .cm-line",
-						)
+					  )
 					? "drawn"
 					: "empty";
 			if (frames.at(-1) !== state) frames.push(state);
