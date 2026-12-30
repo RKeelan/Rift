@@ -28,6 +28,10 @@ The session's name in the Claude apps. Defaults to the folder's name.
 .PARAMETER Title
 The title of the Windows Terminal tab. Defaults to the session's name.
 
+.PARAMETER Prompt
+What the session is asked to do as it starts. Without one, it waits to be
+asked. It can't contain double quotes, which would end the argument early.
+
 .EXAMPLE
 pwsh -NoProfile -File scripts\start-claude-session.ps1 -Path C:\src\example -Title "Claude - example"
 #>
@@ -35,7 +39,8 @@ param(
 	[Parameter(Mandatory)]
 	[string]$Path,
 	[string]$Name,
-	[string]$Title
+	[string]$Title,
+	[string]$Prompt
 )
 
 $ErrorActionPreference = 'Stop'
@@ -68,6 +73,10 @@ function Test-ClaudeTrust([string]$Folder) {
 	return $false
 }
 
+if ($Prompt -match '"') {
+	Stop-WithMessage 'The prompt has a double quote in it.'
+}
+
 if (-not (Test-ClaudeTrust $Path)) {
 	Stop-WithMessage 'Claude Code has not been run in this folder. Run claude there once at the computer and accept the trust prompt.'
 }
@@ -77,13 +86,15 @@ if (-not (Test-Path -LiteralPath $terminal)) {
 	Stop-WithMessage 'Windows Terminal is not installed.'
 }
 
-# A semicolon separates Windows Terminal commands, so one in the name or the
-# title is escaped. Claude Code sets the terminal's title as it runs, so the
-# tab is told to ignore it and keep the one given here.
+# A semicolon separates Windows Terminal commands, so one in the name, the
+# title or the prompt is escaped. Claude Code sets the terminal's title as it
+# runs, so the tab is told to ignore it and keep the one given here.
 $sessionName = $Name -replace ';', '\;'
 $tabTitle = $Title -replace ';', '\;'
+$claude = "claude --remote-control `"$sessionName`""
+if ($Prompt) { $claude += " `"$($Prompt -replace ';', '\;')`"" }
 $action = New-ScheduledTaskAction -Execute $terminal `
-	-Argument "-d `"$Path`" --title `"$tabTitle`" --suppressApplicationTitle claude --remote-control `"$sessionName`""
+	-Argument "-d `"$Path`" --title `"$tabTitle`" --suppressApplicationTitle $claude"
 $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
 $taskName = "Start session $([guid]::NewGuid())"
 $taskPath = '\Rift\'
