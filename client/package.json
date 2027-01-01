@@ -20,9 +20,9 @@
     "@codemirror/language": "6.13.1",
     "@codemirror/legacy-modes": "6.5.5",
     "@codemirror/state": "6.7.6",
-    "@codemirror/view": "6.44.3",
+    "@codemirror/view": "6.44.5",
     "@lezer/highlight": "1.2.5",
-    "lucide-react": "1.94.0",
+    "lucide-react": "1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-router-dom": "7.18.8",
@@ -33,9 +33,9 @@
     "@types/bun": "1.5.0",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "happy-dom": "21.0.4",
-    "vite": "8.4.4",
+    "vite": "8.4.6",
     "vite-plugin-pwa": "2.0.0",
     "workbox-window": "7.4.1"
   }
